@@ -167,6 +167,14 @@ node pack.mjs demo table      # for production; --small for the smallest file
 cd race && npm install --legacy-peer-deps && node build.mjs && node race.mjs
 ```
 
+The website is in `docs/`, built from `site/`. Its examples are compiled and its live counters run on Varney:
+
+```sh
+npm run site                  # writes docs/
+npm run site:check            # compiles every Blood example on the pages
+node test/site.mjs            # opens every page, follows every link, clicks what can be clicked
+```
+
 `pack.mjs` builds an app for production. Blood's checks each note where they failed, which is a third of the download. Packing keeps the checks and drops the notes: a failed check still stops the app, but the error no longer says where.
 
 An app needs one export that lists its components, and a few lines of JavaScript:

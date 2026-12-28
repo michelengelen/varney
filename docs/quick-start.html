@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en" class="night">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick start | Varney</title>
+<meta name="description" content="Build two counters, put them on a page, and see that clicking one leaves the other alone. You need Blood 0.0.23, Clang 16 or later and wasm-ld.">
+<meta property="og:title" content="Quick start | Varney">
+<meta property="og:description" content="Build two counters, put them on a page, and see that clicking one leaves the other alone. You need Blood 0.0.23, Clang 16 or later and wasm-ld.">
+<script>
+var t; try { t = localStorage.getItem('varney-theme') } catch (e) {}
+document.documentElement.className = t === 'day' || t === 'night' ? t : matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day'
+</script>
+<link rel="icon" href="art/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="away skip" href="#main">Skip to the text</a>
+<header class="docs-top"><div>
+<a class="home" href="index.html" aria-label="Varney home"><img src="art/icon.svg" alt="" width="48" height="48"><img class="wordmark in-night" src="art/wordmark-light.svg" alt=""><img class="wordmark in-day" src="art/wordmark-dark.svg" alt=""></a>
+<form class="search" role="search"><label class="away" for="find">Search the docs</label><input id="find" type="search" placeholder="Search the docs" autocomplete="off"><ul class="found" aria-label="Results" hidden></ul></form>
+<button class="flip" type="button"><span class="away">Switch to </span><span class="in-night">Day</span><span class="in-day">Night</span></button>
+</div></header>
+<details class="menu"><summary>All pages</summary><nav class="pages" aria-label="All pages">
+<a href="quick-start.html" aria-current="page">Quick start</a>
+<a href="state.html">State and signals</a>
+<a href="lists.html">Lists</a>
+<a href="long-lists.html">Very long lists</a>
+<a href="effects.html">Effects and messages</a>
+<a href="elements.html">Elements</a>
+<a href="html-and-tests.html">HTML and tests</a>
+<a href="gaps.html">What is missing</a>
+<a href="https://github.com/michelengelen/varney">GitHub</a>
+</nav></details>
+<div class="docs">
+<nav class="pages" aria-label="Docs">
+<a href="quick-start.html" aria-current="page">Quick start</a>
+<a href="state.html">State and signals</a>
+<a href="lists.html">Lists</a>
+<a href="long-lists.html">Very long lists</a>
+<a href="effects.html">Effects and messages</a>
+<a href="elements.html">Elements</a>
+<a href="html-and-tests.html">HTML and tests</a>
+<a href="gaps.html">What is missing</a>
+<a href="https://github.com/michelengelen/varney">GitHub</a>
+</nav>
+<main id="main">
+<article class="text">
+<h1>Quick start</h1>
+<p>Build two counters, put them on a page, and see that clicking one leaves the other alone. You need Blood 0.0.23, Clang 16 or later and <code>wasm-ld</code>.</p>
+<h2 id="add-varney">1. Add Varney</h2>
+<div class="code"><pre tabindex="0"><code>blood new hello
+cd hello
+blood pkg add github:michelengelen/varney@v0.4.0 --path varney</code></pre><button class="copy" type="button">Copy</button></div>
+<p>Then let the browser call your app. Add this line to <code>package.blood</code>:</p>
+<div class="code"><pre tabindex="0"><code>ffi: Ffi { symbols: [<span class="s">&quot;varney&quot;</span>] }</code></pre><button class="copy" type="button">Copy</button></div>
+<h2 id="write-a-component">2. Write a component</h2>
+<p>Add this to <code>main.blood</code>. The struct holds the props, and <code>draw</code> says what is on the page.</p>
+<div class="code"><pre tabindex="0"><code><span class="t">@derive</span>(bind.Pack) <span class="k">pub</span> <span class="k">struct</span> Counter { name: <span class="t">str</span> }
+
+<span class="k">impl</span> varney.Component <span class="k">for</span> Counter {
+    <span class="k">fn</span> name() -&gt; <span class="t">str</span> { <span class="s">&quot;Counter&quot;</span> }
+    <span class="k">fn</span> draw(c: Counter, <span class="k">mut</span> ui: varney.Ui) {
+        <span class="k">let</span> count = ui.use_state(0<span class="t">i64</span>)
+
+        ui.div(class: <span class="s">&quot;counter&quot;</span>) { <span class="k">mut</span> ui =&gt;
+            ui.p(<span class="s">&quot;${c.name} is at ${count.value}&quot;</span>)
+            ui.button(<span class="s">&quot;Add one&quot;</span>) { <span class="k">mut</span> ui =&gt;
+                count.set(<span class="k">mut</span> ui, count.value + 1)
+            }
+        }
+    }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+<div class="note"><img src="art/scorched.svg" alt="" width="84" height="93"><p><strong>Hooks go first.</strong> Call <code>use_state</code> and the others at the top of <code>draw</code>, in the same order every time. Anything else stops the app.</p></div>
+<h2 id="hand-it-to-the-browser">3. Hand it to the browser</h2>
+<p>Put two counters in an app, and export it. This goes in <code>main.blood</code> too.</p>
+<div class="code"><pre tabindex="0"><code><span class="t">@derive</span>(bind.Pack) <span class="k">struct</span> App {}
+
+<span class="k">impl</span> varney.Component <span class="k">for</span> App {
+    <span class="k">fn</span> name() -&gt; <span class="t">str</span> { <span class="s">&quot;App&quot;</span> }
+    <span class="k">fn</span> draw(_c: App, <span class="k">mut</span> ui: varney.Ui) {
+        ui.put(Counter { name: <span class="s">&quot;A&quot;</span> })
+        ui.put(Counter { name: <span class="s">&quot;B&quot;</span> })
+    }
+}
+
+<span class="t">@export</span>(<span class="s">&quot;varney&quot;</span>)
+<span class="k">pub</span> <span class="k">fn</span> export(root: <span class="t">u64</span>, op: <span class="t">u32</span>, <span class="k">mut</span> data: [<span class="t">u8</span>]) -&gt; <span class="t">u64</span> {
+    varney.serve(root, op, <span class="k">mut</span> data, App {}) { <span class="k">mut</span> c =&gt;
+        c.add&lt;Counter&gt;()
+    }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+<div class="note"><img src="art/bat.svg" alt="" width="96" height="54"><p><strong>List every component.</strong> <code>c.add</code> names each type your app uses besides the first. If one is missing, the app stops.</p></div>
+<h2 id="put-it-on-the-page">4. Put it on the page</h2>
+<p>Build the app:</p>
+<div class="code"><pre tabindex="0"><code>blood build hello --release --cdylib \
+  --target wasm32-unknown-unknown -o app.wasm</code></pre><button class="copy" type="button">Copy</button></div>
+<p>Save <a href="varney.js">varney.js</a> next to it, and add an <code>index.html</code>:</p>
+<div class="code"><pre tabindex="0"><code>&lt;div id=<span class="s">&quot;app&quot;</span>&gt;&lt;/div&gt;
+&lt;script type=<span class="s">&quot;module&quot;</span>&gt;
+  <span class="k">import</span> { mount } <span class="k">from</span> <span class="s">'./varney.js'</span>
+  <span class="k">await</span> mount(<span class="s">'app.wasm'</span>, document.querySelector(<span class="s">'#app'</span>))
+&lt;/script&gt;</code></pre><button class="copy" type="button">Copy</button></div>
+<p>Browsers only load modules from a server, so start one in that folder, for example with <code>npx serve</code>.</p>
+<p>If you use a bundler, run <code>npm install @varney/browser</code> instead of saving the file, and import <code>mount</code> from there.</p>
+<h2 id="if-you-know-react">If you know React</h2>
+<div class="wide" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">In React</th>
+<th scope="col">In Varney</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>&lt;Row key={id} id={id} /&gt;</code></td>
+<td><code>ui.put(Row { id }, key: id)</code></td>
+</tr>
+<tr>
+<td><code>memo(Row)</code></td>
+<td>Always on</td>
+</tr>
+<tr>
+<td><code>useState(0)</code></td>
+<td><code>ui.use_state(0i64)</code></td>
+</tr>
+<tr>
+<td><code>setN(5)</code></td>
+<td><code>n.set(mut ui, 5)</code></td>
+</tr>
+<tr>
+<td><code>setN(n =&gt; n + 1)</code></td>
+<td><code>n.update(mut ui) { mut n =&gt; n += 1 }</code></td>
+</tr>
+<tr>
+<td><code>useEffect(f, [a, b])</code></td>
+<td><code>ui.use_effect((a, b)) { mut ui =&gt; .. }</code></td>
+</tr>
+<tr>
+<td><code>useMemo(f, [a])</code></td>
+<td><code>ui.use_memo(a) { =&gt; .. }</code></td>
+</tr>
+<tr>
+<td><code>renderToString(&lt;App /&gt;)</code></td>
+<td><code>varney.Root.new(App {}).html()</code></td>
+</tr>
+</tbody></table></div>
+</article>
+<div class="done"><img src="art/sip.svg" alt="Varney sipping from a juice box" width="135" height="140"><div><p><strong>Both counters count? Nice.</strong><a href="state.html">Next, get to know state and signals</a>, or go straight to <a href="lists.html">lists</a>.</p></div></div>
+<p class="source"><a href="https://github.com/michelengelen/varney/blob/main/site/pages/quick-start.md">Improve this page</a></p>
+</main>
+<nav class="toc" aria-label="On this page">
+<p>On this page</p>
+<a href="#add-varney">Add Varney</a>
+<a href="#write-a-component">Write a component</a>
+<a href="#hand-it-to-the-browser">Hand it to the browser</a>
+<a href="#put-it-on-the-page">Put it on the page</a>
+<a href="#if-you-know-react">If you know React</a>
+<img class="in-day" src="art/shades.svg" alt=""><img class="in-night" src="art/idle.svg" alt="">
+</nav>
+</div>
+</body>
+</html>

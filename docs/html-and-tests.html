@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en" class="night">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTML and tests | Varney</title>
+<meta name="description" content="An app doesn't need a browser. On a server or in a test, Root runs it and gives you the page as HTML.">
+<meta property="og:title" content="HTML and tests | Varney">
+<meta property="og:description" content="An app doesn't need a browser. On a server or in a test, Root runs it and gives you the page as HTML.">
+<script>
+var t; try { t = localStorage.getItem('varney-theme') } catch (e) {}
+document.documentElement.className = t === 'day' || t === 'night' ? t : matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day'
+</script>
+<link rel="icon" href="art/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="away skip" href="#main">Skip to the text</a>
+<header class="docs-top"><div>
+<a class="home" href="index.html" aria-label="Varney home"><img src="art/icon.svg" alt="" width="48" height="48"><img class="wordmark in-night" src="art/wordmark-light.svg" alt=""><img class="wordmark in-day" src="art/wordmark-dark.svg" alt=""></a>
+<form class="search" role="search"><label class="away" for="find">Search the docs</label><input id="find" type="search" placeholder="Search the docs" autocomplete="off"><ul class="found" aria-label="Results" hidden></ul></form>
+<button class="flip" type="button"><span class="away">Switch to </span><span class="in-night">Day</span><span class="in-day">Night</span></button>
+</div></header>
+<details class="menu"><summary>All pages</summary><nav class="pages" aria-label="All pages">
+<a href="quick-start.html">Quick start</a>
+<a href="state.html">State and signals</a>
+<a href="lists.html">Lists</a>
+<a href="long-lists.html">Very long lists</a>
+<a href="effects.html">Effects and messages</a>
+<a href="elements.html">Elements</a>
+<a href="html-and-tests.html" aria-current="page">HTML and tests</a>
+<a href="gaps.html">What is missing</a>
+<a href="https://github.com/michelengelen/varney">GitHub</a>
+</nav></details>
+<div class="docs">
+<nav class="pages" aria-label="Docs">
+<a href="quick-start.html">Quick start</a>
+<a href="state.html">State and signals</a>
+<a href="lists.html">Lists</a>
+<a href="long-lists.html">Very long lists</a>
+<a href="effects.html">Effects and messages</a>
+<a href="elements.html">Elements</a>
+<a href="html-and-tests.html" aria-current="page">HTML and tests</a>
+<a href="gaps.html">What is missing</a>
+<a href="https://github.com/michelengelen/varney">GitHub</a>
+</nav>
+<main id="main">
+<article class="text">
+<h1>HTML and tests</h1>
+<p>An app doesn&#39;t need a browser. On a server or in a test, <code>Root</code> runs it and gives you the page as HTML.</p>
+<h2 id="make-html">Make HTML</h2>
+<div class="code"><pre tabindex="0"><code><span class="t">@derive</span>(bind.Pack) <span class="k">struct</span> Hello { name: <span class="t">str</span> }
+
+<span class="k">impl</span> varney.Component <span class="k">for</span> Hello {
+    <span class="k">fn</span> name() -&gt; <span class="t">str</span> { <span class="s">&quot;Hello&quot;</span> }
+    <span class="k">fn</span> draw(c: Hello, <span class="k">mut</span> ui: varney.Ui) { ui.h1(<span class="s">&quot;Hello ${c.name}&quot;</span>) }
+}
+
+<span class="k">fn</span> page(name: <span class="t">str</span>) -&gt; <span class="t">str</span> {
+    <span class="k">let</span> root = varney.Root.new(Hello { name: name.clone() })
+    root.html()
+}</code></pre><button class="copy" type="button">Copy</button></div>
+<p>Text and attributes are escaped, so a name like <code>&lt;b&gt;</code> stays a name.</p>
+<div class="note"><img src="art/scorched.svg" alt="" width="84" height="93"><p><strong>There is no hydration.</strong> When Varney mounts, it replaces what is in the container. Server HTML is good for a first look and for search engines, but the app starts over in the browser.</p></div>
+<h2 id="test-a-component">Test a component</h2>
+<p><code>Root</code> can click and send messages too. This is how Varney tests itself:</p>
+<div class="code"><pre tabindex="0"><code><span class="t">@derive</span>(bind.Pack) <span class="k">struct</span> Counter {}
+
+<span class="k">impl</span> varney.Component <span class="k">for</span> Counter {
+    <span class="k">fn</span> name() -&gt; <span class="t">str</span> { <span class="s">&quot;Counter&quot;</span> }
+    <span class="k">fn</span> draw(_c: Counter, <span class="k">mut</span> ui: varney.Ui) {
+        <span class="k">let</span> count = ui.use_state(0<span class="t">i64</span>)
+        ui.p(<span class="s">&quot;At ${count.value}&quot;</span>)
+        ui.button(<span class="s">&quot;Add one&quot;</span>) { <span class="k">mut</span> ui =&gt;
+            count.set(<span class="k">mut</span> ui, count.value + 1)
+        }
+    }
+}
+
+<span class="k">test</span> <span class="s">&quot;a click counts&quot;</span> {
+    <span class="k">let</span> root = varney.Root.new(Counter {})
+    <span class="k">assert</span> root.click(<span class="s">&quot;Add one&quot;</span>)
+    <span class="k">assert</span> root.html().contains(<span class="s">&quot;At 1&quot;</span>)
+}</code></pre><button class="copy" type="button">Copy</button></div>
+<p><code>click</code> takes the text of the element, and tells you whether there was one with a handler. Run the tests with <code>blood test</code>.</p>
+<div class="wide" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Method</th>
+<th scope="col">What it does</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>root.html()</code></td>
+<td>The page as HTML</td>
+</tr>
+<tr>
+<td><code>root.click(text)</code></td>
+<td>Clicks the element with that text</td>
+</tr>
+<tr>
+<td><code>root.fire(event, text, e)</code></td>
+<td>Sends it any event. <code>e</code> is a <code>varney.Event</code></td>
+</tr>
+<tr>
+<td><code>root.message(name, payload)</code></td>
+<td>Sends a message, as your page would</td>
+</tr>
+<tr>
+<td><code>root.draws()</code></td>
+<td>How many times a component has run so far</td>
+</tr>
+<tr>
+<td><code>root.edits()</code></td>
+<td>How many changes to the page there were</td>
+</tr>
+</tbody></table></div>
+<h2 id="test-that-little-happens">Test that little happens</h2>
+<p><code>draws</code> lets you check that a click only runs what it should:</p>
+<div class="code"><pre tabindex="0"><code><span class="k">test</span> <span class="s">&quot;one click runs one component&quot;</span> {
+    <span class="k">let</span> root = varney.Root.new(Counter {})
+    <span class="k">let</span> before = root.draws()
+    <span class="k">let</span> _ = root.click(<span class="s">&quot;Add one&quot;</span>)
+    <span class="k">assert</span> root.draws() == before + 1
+}</code></pre><button class="copy" type="button">Copy</button></div>
+</article>
+<nav class="around" aria-label="Next pages"><a href="elements.html">Back: Elements</a><a href="gaps.html">Next: What is missing</a></nav>
+<p class="source"><a href="https://github.com/michelengelen/varney/blob/main/site/pages/html-and-tests.md">Improve this page</a></p>
+</main>
+<nav class="toc" aria-label="On this page">
+<p>On this page</p>
+<a href="#make-html">Make HTML</a>
+<a href="#test-a-component">Test a component</a>
+<a href="#test-that-little-happens">Test that little happens</a>
+<img class="in-day" src="art/shades.svg" alt=""><img class="in-night" src="art/idle.svg" alt="">
+</nav>
+</div>
+</body>
+</html>

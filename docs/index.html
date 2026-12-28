@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en" class="night">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Varney, a UI library for Blood</title>
+<meta name="description" content="Write components for the Blood language the way you would in React. Only the ones whose data changed run again.">
+<meta property="og:title" content="Varney, a UI library for Blood">
+<meta property="og:description" content="Write components for the Blood language the way you would in React. Only the ones whose data changed run again.">
+<script>
+var t; try { t = localStorage.getItem('varney-theme') } catch (e) {}
+document.documentElement.className = t === 'day' || t === 'night' ? t : matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day'
+</script>
+<link rel="icon" href="art/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<div class="sky">
+<header class="home-top">
+<a href="index.html" aria-label="Varney home"><img class="wordmark in-night" src="art/wordmark-light.svg" alt=""><img class="wordmark in-day" src="art/wordmark-dark.svg" alt=""></a>
+<nav aria-label="Main">
+<a href="quick-start.html">Docs</a>
+<a href="#compare">Benchmarks</a>
+<a href="https://github.com/michelengelen/varney">GitHub</a>
+<button class="flip" type="button"><span class="away">Switch to </span><span class="in-night">Day</span><span class="in-day">Night</span></button>
+</nav>
+</header>
+<div class="hero" id="main">
+<div class="hero-text">
+<h1>Varney runs on Blood</h1>
+<p>A UI library for the Blood language. Write components the way you would in React. Only the ones whose data changed run again.</p>
+<div class="hero-links"><a class="button" href="quick-start.html">Start building</a><a href="#compare">See how fast it is</a></div>
+</div>
+<div class="scene">
+<img class="disc in-night" src="scene/moon.svg" alt=""><img class="disc in-day" src="scene/sun.svg" alt="">
+<img class="bat flap-a in-night" src="art/bat.svg" alt=""><img class="bat flap-b in-night" src="art/bat2.svg" alt="">
+<img class="varney in-night" src="art/idle.svg" alt="Varney, a small smiling vampire in a red hood shaped like a drop of blood"><img class="varney blink in-night" src="art/blink.svg" alt="">
+<img class="varney in-day" src="art/shades.svg" alt="Varney, a small vampire in a red hood, wearing sunglasses because it is day">
+</div>
+</div>
+<div class="ground"></div>
+</div>
+
+<main>
+<section class="band">
+<h2>A struct and a draw function</h2>
+<p class="lead">That is a whole component. State, effects and events look like the ones you know from React.</p>
+<div class="pair">
+<div class="code"><pre tabindex="0"><code><span class="t">@derive</span>(bind.Pack) <span class="k">pub</span> <span class="k">struct</span> Counter { name: <span class="t">str</span> }
+
+<span class="k">impl</span> varney.Component <span class="k">for</span> Counter {
+    <span class="k">fn</span> name() -&gt; <span class="t">str</span> { <span class="s">&quot;Counter&quot;</span> }
+    <span class="k">fn</span> draw(c: Counter, <span class="k">mut</span> ui: varney.Ui) {
+        <span class="k">let</span> count = ui.use_state(0<span class="t">i64</span>)
+
+        ui.div(class: <span class="s">&quot;counter&quot;</span>) { <span class="k">mut</span> ui =&gt;
+            ui.p(<span class="s">&quot;${c.name} is at ${count.value}&quot;</span>)
+            ui.button(<span class="s">&quot;Add one&quot;</span>) { <span class="k">mut</span> ui =&gt;
+                count.set(<span class="k">mut</span> ui, count.value + 1)
+            }
+        }
+    }
+}</code></pre></div>
+
+<div class="live">
+<div id="counters"><div class="counter"><p>A is at 0</p><button type="button" disabled>Add one</button></div><div class="counter"><p>B is at 0</p><button type="button" disabled>Add one</button></div></div>
+<p id="ran" role="status">Click one of them. The other isn't drawn again.</p>
+</div>
+</div>
+</section>
+
+<section class="sleeps"><div>
+<img src="art/asleep.svg" alt="Varney asleep, hanging upside down from the line above">
+<div>
+<h2>If nothing changed, he sleeps</h2>
+<p>A component remembers which values it read. Change one of them and that component runs again. The rest of the page stays asleep.</p>
+</div>
+</div></section>
+
+<section class="band narrow" id="compare">
+<h2>Close to hand-written JavaScript</h2>
+<p class="lead">Average script time over nine jobs in the same table app, with plain JavaScript as 1. Shorter is faster.</p>
+<ul class="race">
+<li><span>Plain JS</span><i style="--of:0.1238"></i>1.00</li>
+<li class="us"><span>Varney</span><i style="--of:0.1572"></i>1.27</li>
+<li><span>Vue Vapor</span><i style="--of:0.1881"></i>1.52</li>
+<li><span>Ripple</span><i style="--of:0.2030"></i>1.64</li>
+<li><span>Solid</span><i style="--of:0.2413"></i>1.95</li>
+<li><span>Inferno</span><i style="--of:0.2748"></i>2.22</li>
+<li><span>ivi</span><i style="--of:0.2896"></i>2.34</li>
+<li><span>Svelte</span><i style="--of:0.3342"></i>2.70</li>
+<li><span>Octane</span><i style="--of:0.3800"></i>3.07</li>
+<li><span>React</span><i style="--of:1.0000"></i>8.08</li>
+</ul>
+<p class="small">Varney isn't first at everything. Ripple and Vue Vapor select a row faster, and four libraries update every tenth row faster. The table app is a 73 KB download, just under React's 77 KB. The <a href="https://github.com/michelengelen/varney#speed">full table</a> has every number and how they were measured.</p>
+</section>
+</main>
+
+<footer class="foot"><div>
+<img src="art/icon.svg" alt="" width="48" height="48">
+<p>Varney is an experiment, written for Blood 0.0.23. Both will change.</p>
+<a href="quick-start.html">Read the quick start</a>
+</div></footer>
+<script type="module">
+import { mount } from './varney.js'
+const said = document.querySelector('#ran')
+let clicked = false
+document.querySelector('#counters').addEventListener('click', event => { clicked = event.target.closest('button') !== null }, true)
+await mount('counters.wasm', document.querySelector('#counters'), {
+  onUpdate({ ran, edits }) {
+    if (clicked) said.textContent = `Your click ran ${ran} component${ran === 1 ? '' : 's'} and took ${edits} change${edits === 1 ? '' : 's'} to the page.`
+  },
+})
+</script>
+</body>
+</html>

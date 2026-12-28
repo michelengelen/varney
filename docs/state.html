@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en" class="night">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>State and signals | Varney</title>
+<meta name="description" content="A component runs again when a value it read changes. There are two ways to keep such a value: state for one component, and signals for several.">
+<meta property="og:title" content="State and signals | Varney">
+<meta property="og:description" content="A component runs again when a value it read changes. There are two ways to keep such a value: state for one component, and signals for several.">
+<script>
+var t; try { t = localStorage.getItem('varney-theme') } catch (e) {}
+document.documentElement.className = t === 'day' || t === 'night' ? t : matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day'
+</script>
+<link rel="icon" href="art/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="away skip" href="#main">Skip to the text</a>
+<header class="docs-top"><div>
+<a class="home" href="index.html" aria-label="Varney home"><img src="art/icon.svg" alt="" width="48" height="48"><img class="wordmark in-night" src="art/wordmark-light.svg" alt=""><img class="wordmark in-day" src="art/wordmark-dark.svg" alt=""></a>
+<form class="search" role="search"><label class="away" for="find">Search the docs</label><input id="find" type="search" placeholder="Search the docs" autocomplete="off"><ul class="found" aria-label="Results" hidden></ul></form>
+<button class="flip" type="button"><span class="away">Switch to </span><span class="in-night">Day</span><span class="in-day">Night</span></button>
+</div></header>
+<details class="menu"><summary>All pages</summary><nav class="pages" aria-label="All pages">
+<a href="quick-start.html">Quick start</a>
+<a href="state.html" aria-current="page">State and signals</a>
+<a href="lists.html">Lists</a>
+<a href="long-lists.html">Very long lists</a>
+<a href="effects.html">Effects and messages</a>
+<a href="elements.html">Elements</a>
+<a href="html-and-tests.html">HTML and tests</a>
+<a href="gaps.html">What is missing</a>
+<a href="https://github.com/michelengelen/varney">GitHub</a>
+</nav></details>
+<div class="docs">
+<nav class="pages" aria-label="Docs">
+<a href="quick-start.html">Quick start</a>
+<a href="state.html" aria-current="page">State and signals</a>
+<a href="lists.html">Lists</a>
+<a href="long-lists.html">Very long lists</a>
+<a href="effects.html">Effects and messages</a>
+<a href="elements.html">Elements</a>
+<a href="html-and-tests.html">HTML and tests</a>
+<a href="gaps.html">What is missing</a>
+<a href="https://github.com/michelengelen/varney">GitHub</a>
+</nav>
+<main id="main">
+<article class="text">
+<h1>State and signals</h1>
+<p>A component runs again when a value it read changes. There are two ways to keep such a value: state for one component, and signals for several.</p>
+<h2 id="state">State</h2>
+<p><code>use_state</code> works as in React. Read it with <code>value</code>, change it with <code>set</code> or <code>update</code>:</p>
+<div class="code"><pre tabindex="0"><code><span class="k">let</span> open = ui.use_state(false)
+
+ui.button(<span class="k">if</span> open.value { <span class="s">&quot;Hide&quot;</span> } <span class="k">else</span> { <span class="s">&quot;Show&quot;</span> }) { <span class="k">mut</span> ui =&gt;
+    open.set(<span class="k">mut</span> ui, !open.value)
+}
+<span class="k">if</span> open.value { ui.p(<span class="s">&quot;Here it is.&quot;</span>) }</code></pre><button class="copy" type="button">Copy</button></div>
+<p><code>value</code> is what this draw saw, and it stays the same while a handler runs. To build on the latest value, use <code>update</code>:</p>
+<div class="code"><pre tabindex="0"><code><span class="k">let</span> n = ui.use_state(0<span class="t">i64</span>)
+
+ui.button(<span class="s">&quot;Add two&quot;</span>) { <span class="k">mut</span> ui =&gt;
+    n.update(<span class="k">mut</span> ui) { <span class="k">mut</span> n =&gt; n += 1 }
+    n.update(<span class="k">mut</span> ui) { <span class="k">mut</span> n =&gt; n += 1 }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+<p>However many changes a handler makes, the component runs once, after the handler is done. Setting a value that is already there does nothing.</p>
+<p>State can be anything with <code>@derive(bind.Pack)</code>, such as your own structs.</p>
+<h2 id="signals">Signals</h2>
+<p><code>use_signal</code> gives you a handle that you can pass down in props. Reading it subscribes the component that reads, not the one that made it.</p>
+<div class="code"><pre tabindex="0"><code><span class="t">@derive</span>(bind.Pack) <span class="k">struct</span> Picker {}
+
+<span class="k">impl</span> varney.Component <span class="k">for</span> Picker {
+    <span class="k">fn</span> name() -&gt; <span class="t">str</span> { <span class="s">&quot;Picker&quot;</span> }
+    <span class="k">fn</span> draw(_c: Picker, <span class="k">mut</span> ui: varney.Ui) {
+        <span class="k">let</span> picked = ui.use_signal(0<span class="t">u64</span>)
+
+        ui.ul() { <span class="k">mut</span> ui =&gt;
+            <span class="k">for</span> id <span class="k">in</span> 0<span class="t">u64</span>..1000 {
+                ui.put(Choice { id, picked }, key: id)
+            }
+        }
+    }
+}
+
+<span class="t">@derive</span>(bind.Pack)
+<span class="k">struct</span> Choice { id: <span class="t">u64</span>, picked: varney.Signal&lt;<span class="t">u64</span>&gt; }
+
+<span class="k">impl</span> varney.Component <span class="k">for</span> Choice {
+    <span class="k">fn</span> name() -&gt; <span class="t">str</span> { <span class="s">&quot;Choice&quot;</span> }
+    <span class="k">fn</span> draw(c: Choice, <span class="k">mut</span> ui: varney.Ui) {
+        <span class="k">let</span> mine = c.picked.is(<span class="k">mut</span> ui, c.id)
+
+        ui.li(class: <span class="k">if</span> mine { <span class="s">&quot;picked&quot;</span> } <span class="k">else</span> { <span class="s">&quot;&quot;</span> }) { <span class="k">mut</span> ui =&gt;
+            ui.button(<span class="s">&quot;Row ${c.id}&quot;</span>) { <span class="k">mut</span> ui =&gt;
+                c.picked.set(<span class="k">mut</span> ui, c.id)
+            }
+        }
+    }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+<p>Pick another row here and two components run: the one that was picked and the one that is now. That is what <code>is</code> does. It only runs a component again when the answer to its question changes.</p>
+<div class="wide" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Method</th>
+<th scope="col">What it does</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>s.get(mut ui)</code></td>
+<td>The value. Runs this component when it changes</td>
+</tr>
+<tr>
+<td><code>s.is(mut ui, x)</code></td>
+<td>Whether the value is <code>x</code>. Runs this component when that answer changes</td>
+</tr>
+<tr>
+<td><code>s.set(mut ui, x)</code></td>
+<td>Replaces the value</td>
+</tr>
+<tr>
+<td><code>s.update(mut ui) { mut v =&gt; .. }</code></td>
+<td>Changes the latest value in place</td>
+</tr>
+</tbody></table></div>
+<h2 id="values-that-take-work">Values that take work</h2>
+<p><code>use_memo</code> keeps a result until what it depends on changes:</p>
+<div class="code"><pre tabindex="0"><code><span class="k">let</span> limit = ui.use_state(1000<span class="t">u64</span>)
+<span class="k">let</span> sum = ui.use_memo(limit.value) { =&gt;
+    <span class="k">let</span> sum = 0<span class="t">u64</span>
+    <span class="k">for</span> n <span class="k">in</span> 0<span class="t">u64</span>..limit.value { sum += n }
+    sum
+}
+
+ui.p(<span class="s">&quot;They add up to $sum&quot;</span>)</code></pre><button class="copy" type="button">Copy</button></div>
+<h2 id="three-rules">Three rules</h2>
+<ul>
+<li>Hooks go at the top of a component, in the same order every time, and outside its elements.</li>
+<li>Attributes and handlers of an element come before its children.</li>
+<li>State changes only in handlers and effects, never while drawing.</li>
+</ul>
+<div class="note"><img src="art/scorched.svg" alt="" width="84" height="93"><p><strong>Breaking a rule stops the app.</strong> You get an error instead of a page that is quietly wrong.</p></div>
+</article>
+<nav class="around" aria-label="Next pages"><a href="quick-start.html">Back: Quick start</a><a href="lists.html">Next: Lists</a></nav>
+<p class="source"><a href="https://github.com/michelengelen/varney/blob/main/site/pages/state.md">Improve this page</a></p>
+</main>
+<nav class="toc" aria-label="On this page">
+<p>On this page</p>
+<a href="#state">State</a>
+<a href="#signals">Signals</a>
+<a href="#values-that-take-work">Values that take work</a>
+<a href="#three-rules">Three rules</a>
+<img class="in-day" src="art/shades.svg" alt=""><img class="in-night" src="art/idle.svg" alt="">
+</nav>
+</div>
+</body>
+</html>

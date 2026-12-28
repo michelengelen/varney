@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en" class="night">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Effects and messages | Varney</title>
+<meta name="description" content="Drawing only says what is on the page. Everything else, such as setting the title or loading data, happens in effects, and goes through your page's own JavaScript.">
+<meta property="og:title" content="Effects and messages | Varney">
+<meta property="og:description" content="Drawing only says what is on the page. Everything else, such as setting the title or loading data, happens in effects, and goes through your page's own JavaScript.">
+<script>
+var t; try { t = localStorage.getItem('varney-theme') } catch (e) {}
+document.documentElement.className = t === 'day' || t === 'night' ? t : matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day'
+</script>
+<link rel="icon" href="art/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="away skip" href="#main">Skip to the text</a>
+<header class="docs-top"><div>
+<a class="home" href="index.html" aria-label="Varney home"><img src="art/icon.svg" alt="" width="48" height="48"><img class="wordmark in-night" src="art/wordmark-light.svg" alt=""><img class="wordmark in-day" src="art/wordmark-dark.svg" alt=""></a>
+<form class="search" role="search"><label class="away" for="find">Search the docs</label><input id="find" type="search" placeholder="Search the docs" autocomplete="off"><ul class="found" aria-label="Results" hidden></ul></form>
+<button class="flip" type="button"><span class="away">Switch to </span><span class="in-night">Day</span><span class="in-day">Night</span></button>
+</div></header>
+<details class="menu"><summary>All pages</summary><nav class="pages" aria-label="All pages">
+<a href="quick-start.html">Quick start</a>
+<a href="state.html">State and signals</a>
+<a href="lists.html">Lists</a>
+<a href="long-lists.html">Very long lists</a>
+<a href="effects.html" aria-current="page">Effects and messages</a>
+<a href="elements.html">Elements</a>
+<a href="html-and-tests.html">HTML and tests</a>
+<a href="gaps.html">What is missing</a>
+<a href="https://github.com/michelengelen/varney">GitHub</a>
+</nav></details>
+<div class="docs">
+<nav class="pages" aria-label="Docs">
+<a href="quick-start.html">Quick start</a>
+<a href="state.html">State and signals</a>
+<a href="lists.html">Lists</a>
+<a href="long-lists.html">Very long lists</a>
+<a href="effects.html" aria-current="page">Effects and messages</a>
+<a href="elements.html">Elements</a>
+<a href="html-and-tests.html">HTML and tests</a>
+<a href="gaps.html">What is missing</a>
+<a href="https://github.com/michelengelen/varney">GitHub</a>
+</nav>
+<main id="main">
+<article class="text">
+<h1>Effects and messages</h1>
+<p>Drawing only says what is on the page. Everything else, such as setting the title or loading data, happens in effects, and goes through your page&#39;s own JavaScript.</p>
+<h2 id="effects">Effects</h2>
+<p><code>use_effect</code> runs after the page is up to date: the first time, and whenever the value you give it changed.</p>
+<div class="code"><pre tabindex="0"><code><span class="k">let</span> count = ui.use_state(0<span class="t">i64</span>)
+ui.use_effect(count.value) { <span class="k">mut</span> ui =&gt;
+    ui.send(<span class="s">&quot;title&quot;</span>, <span class="s">&quot;${count.value} so far&quot;</span>)
+}
+
+ui.button(<span class="s">&quot;Add one&quot;</span>) { <span class="k">mut</span> ui =&gt; count.set(<span class="k">mut</span> ui, count.value + 1) }</code></pre><button class="copy" type="button">Copy</button></div>
+<p>For several values, pass a tuple: <code>ui.use_effect((a, b)) { mut ui =&gt; .. }</code>.</p>
+<div class="wide" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Hook</th>
+<th scope="col">When it runs</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>ui.use_effect(deps) { mut ui =&gt; .. }</code></td>
+<td>After the first draw, and when <code>deps</code> changed</td>
+</tr>
+<tr>
+<td><code>ui.use_mount { mut ui =&gt; .. }</code></td>
+<td>Once, after the component first appears</td>
+</tr>
+<tr>
+<td><code>ui.use_unmount { mut ui =&gt; .. }</code></td>
+<td>When the component leaves the page</td>
+</tr>
+</tbody></table></div>
+<div class="note"><img src="art/scorched.svg" alt="" width="84" height="93"><p><strong>Effects don&#39;t clean up between runs.</strong> There is no function to return, as there is in React. <code>use_unmount</code> runs once, at the end.</p></div>
+<h2 id="talk-to-your-page">Talk to your page</h2>
+<p>Varney has no <code>fetch</code> and no timers. It sends messages to your page, and your page answers.</p>
+<ul>
+<li><code>ui.send(name, payload)</code> goes from Blood to JavaScript.</li>
+<li><code>app.send(name, payload)</code> goes from JavaScript to Blood, and reaches every <code>ui.on_message(name)</code>.</li>
+</ul>
+<p>Here is a clock. The component asks for nothing and waits for a tick:</p>
+<div class="code"><pre tabindex="0"><code><span class="t">@derive</span>(bind.Pack) <span class="k">struct</span> Clock {}
+
+<span class="k">impl</span> varney.Component <span class="k">for</span> Clock {
+    <span class="k">fn</span> name() -&gt; <span class="t">str</span> { <span class="s">&quot;Clock&quot;</span> }
+    <span class="k">fn</span> draw(_c: Clock, <span class="k">mut</span> ui: varney.Ui) {
+        <span class="k">let</span> seconds = ui.use_state(0<span class="t">u64</span>)
+        ui.on_message(<span class="s">&quot;tick&quot;</span>) { <span class="k">mut</span> ui, _ =&gt;
+            seconds.update(<span class="k">mut</span> ui) { <span class="k">mut</span> s =&gt; s += 1 }
+        }
+
+        ui.p(<span class="s">&quot;Open for ${seconds.value} s&quot;</span>)
+    }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+<p>The page sends one every second:</p>
+<div class="code"><pre tabindex="0"><code><span class="k">const</span> app = <span class="k">await</span> mount(<span class="s">'app.wasm'</span>, container)
+setInterval(() =&gt; app.send(<span class="s">'tick'</span>), 1000)</code></pre><button class="copy" type="button">Copy</button></div>
+<h2 id="load-something">Load something</h2>
+<p>Ask for it when the component appears, and take the answer as a message:</p>
+<div class="code"><pre tabindex="0"><code><span class="t">@derive</span>(bind.Pack) <span class="k">struct</span> Profile { id: <span class="t">str</span> }
+
+<span class="k">impl</span> varney.Component <span class="k">for</span> Profile {
+    <span class="k">fn</span> name() -&gt; <span class="t">str</span> { <span class="s">&quot;Profile&quot;</span> }
+    <span class="k">fn</span> draw(c: Profile, <span class="k">mut</span> ui: varney.Ui) {
+        <span class="k">let</span> name = ui.use_state(<span class="s">&quot;Loading&quot;</span>)
+        ui.use_effect(c.id) { <span class="k">mut</span> ui =&gt; ui.send(<span class="s">&quot;load-name&quot;</span>, c.id) }
+        ui.on_message(<span class="s">&quot;name&quot;</span>) { <span class="k">mut</span> ui, text =&gt;
+            name.set(<span class="k">mut</span> ui, text.clone())
+        }
+
+        ui.h2(name.value)
+    }
+}</code></pre><button class="copy" type="button">Copy</button></div>
+<div class="code"><pre tabindex="0"><code><span class="k">const</span> app = <span class="k">await</span> mount(<span class="s">'app.wasm'</span>, container, {
+  <span class="k">async</span> onMessage(name, payload) {
+    <span class="k">if</span> (name === <span class="s">'load-name'</span>) {
+      <span class="k">const</span> id = encodeURIComponent(payload)
+      <span class="k">const</span> answer = <span class="k">await</span> fetch(<span class="s">`/names/${id}`</span>)
+      app.send(<span class="s">'name'</span>, <span class="k">await</span> answer.text())
+    }
+    <span class="k">if</span> (name === <span class="s">'title'</span>) document.title = payload
+  },
+})</code></pre><button class="copy" type="button">Copy</button></div>
+<div class="note"><img src="art/bat.svg" alt="" width="96" height="54"><p><strong>Payloads are text.</strong> For more than one value, send JSON and take it apart on the other side.</p></div>
+</article>
+<nav class="around" aria-label="Next pages"><a href="long-lists.html">Back: Very long lists</a><a href="elements.html">Next: Elements</a></nav>
+<p class="source"><a href="https://github.com/michelengelen/varney/blob/main/site/pages/effects.md">Improve this page</a></p>
+</main>
+<nav class="toc" aria-label="On this page">
+<p>On this page</p>
+<a href="#effects">Effects</a>
+<a href="#talk-to-your-page">Talk to your page</a>
+<a href="#load-something">Load something</a>
+<img class="in-day" src="art/shades.svg" alt=""><img class="in-night" src="art/idle.svg" alt="">
+</nav>
+</div>
+</body>
+</html>

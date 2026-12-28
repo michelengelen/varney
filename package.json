@@ -1,6 +1,14 @@
 {
   "private": true,
   "type": "module",
-  "description": "Only for packing apps for production and for the browser tests",
-  "devDependencies": { "binaryen": "134.0.0", "playwright": "1.63.0" }
+  "description": "Only for packing apps, the browser tests and the website",
+  "devDependencies": {
+    "binaryen": "134.0.0",
+    "marked": "18.4.4",
+    "playwright": "1.63.0"
+  },
+  "scripts": {
+    "site": "node pack.mjs counters && node site/build.mjs",
+    "site:check": "node site/check.mjs"
+  }
 }
