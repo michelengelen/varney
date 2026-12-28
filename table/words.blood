@@ -1,0 +1,23 @@
+namespace table
+
+const A: [str; 25] = ["pretty", "large", "big", "small", "tall", "short", "long", "handsome", "plain", "quaint", "clean", "elegant", "easy", "angry", "crazy", "helpful", "mushy", "odd", "unsightly", "adorable", "important", "inexpensive", "cheap", "expensive", "fancy"]
+const C: [str; 11] = ["red", "yellow", "blue", "green", "pink", "brown", "purple", "brown", "white", "black", "orange"]
+const N: [str; 13] = ["table", "chair", "house", "bbq", "desk", "car", "pony", "cookie", "sandwich", "burger", "pizza", "mouse", "keyboard"]
+
+@derive(bind.Pack, Eq) pub struct Item { pub id: u64, pub label: str }
+
+/// Makes up `n` rows. Ids keep rising, so new rows never look like old ones.
+pub fn build(n: u64, first: u64) -> Vec<Item> {
+    let rows: Vec<Item> = Vec.with_capacity(n)
+    let seed = first * 7919 + 1
+    for i in 0..n {
+        seed = (seed * 48271) % 2147483647
+        let a = seed % 25
+        seed = (seed * 48271) % 2147483647
+        let c = seed % 11
+        seed = (seed * 48271) % 2147483647
+        let k = seed % 13
+        rows.push(Item { id: first + i, label: "${A[a]} ${C[c]} ${N[k]}" })
+    }
+    rows
+}

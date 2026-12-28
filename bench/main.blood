@@ -1,0 +1,18 @@
+namespace bench
+
+pub fn create(rounds: u64) needs { std.sys.Stdio } {
+    let r = varney.Root.new(table.App {})
+    let sum: u64 = 0
+    for _i in 0..rounds { r.message("run", "1000"); sum += r.draws(); r.flush_edits(); r.message("clear", ""); r.flush_edits() }
+    std.sys.Stdio.eprintln("$sum")
+}
+pub fn update(rounds: u64) needs { std.sys.Stdio } {
+    let r = varney.Root.new(table.App {})
+    r.message("run", "1000")
+    for _i in 0..rounds { r.message("update", ""); r.flush_edits() }
+    std.sys.Stdio.eprintln("${r.draws()}")
+}
+namespace bench.rows
+pub fn main() { provide { std.sys.Host } { bench.create(20) } }
+namespace bench.tenth
+pub fn main() { provide { std.sys.Host } { bench.update(100) } }

@@ -1,0 +1,693 @@
+namespace varney
+
+// Turns what a component drew last time into what it drew now, as DOM edits. Most of the time the
+// shape is the same and only values are compared; see [[Core.refresh]]. The rest of this file is
+// for when it is not. Two rules keep those edits right. First, slots are read as the page is at
+// that moment, so a node is found by counting its siblings. Second, before siblings are added,
+// removed or moved, each old one gets an id, so nobody has to count while the order changes.
+
+/// Draws a component again and updates its part of the page.
+priv fn redraw(mut ui: Ui, i: u32) {
+    ui.core.start_draw(i)
+    run_kind(mut ui, i)
+    if ui.core.finish_draw() { ui.core.refresh(i); return }
+    let k = i.to_u64()
+    if !ui.core.same_outline(k) {
+        ui.core.host = ui.core.host_of(i)
+        ui.core.tail = ui.core.next_after(i)
+    }
+    ui.core.loosen(k)
+    let b = ui.core.body_of(k)
+    let old = std.mem.replace(mut ui.core.bodies[b].slots, std.mem.take(mut ui.core.slots))
+    let old_text = std.mem.replace(mut ui.core.bodies[b].text, std.mem.take(mut ui.core.text))
+    let n_new = ui.core.bodies[b].slots.len().to_u32()
+    let list = Range { cell: i, parent: NONE, o: 0, o_end: old.len().to_u32(), n: 0, n_end: n_new }
+    patch_list(mut ui, list, mut old, old_text)
+    ui.core.tighten(i)
+}
+
+/// The component drew the shape it had. Sends the values that are different.
+fn Core.refresh(mut c: Core, i: u32) {
+    let k = i.to_u64()
+    let g = c.guess.to_u64()
+    c.guess = NONE
+    let cell = c.cells[k]
+    let count = c.vals.len() - c.vals_from
+    let first = c.vals_from
+    let old = cell.vals.to_u64()
+    let had = cell.val_count.to_u64()
+    let changed = false
+    let direct = c.shapes[g].sent && c.shapes[g].holders.len() == 0
+    for d in 0..count {
+        let v = c.vals[first + d]
+        let n = c.shapes[g].dyns[d]
+        let s = c.shapes[g].slots[n.to_u64()]
+        let bytes = part(c.heap, v.at, v.len)
+        let same = if d < had {
+            let was = c.vals[old + d]
+            was.len == v.len && part(c.heap, was.at, was.len) == bytes
+        } else {
+            part(c.shapes[g].text, s.at, s.len) == bytes
+        }
+        if s.kind == .Child { c.vals[first + d].child = c.vals[old + d].child }
+        if same { continue }
+        changed = true
+        if s.kind == .Child {
+            let child = c.vals[old + d].child
+            c.cells[child.to_u64()].props = v.at
+            c.cells[child.to_u64()].props_len = v.len
+            c.mark(child)
+        } else if direct {
+            c.out.op(OP_SET)
+            c.out.w(cell.dom)
+            c.out.w(g.to_u32())
+            c.out.w(d.to_u32())
+            c.out.chars_of(bytes)
+        } else {
+            c.select(i, if s.kind == .Attr { s.parent } else { n })
+            c.out.op(if s.kind == .Attr { OP_ATTR } else { OP_TEXT })
+            if s.kind == .Attr { c.out.w(s.name) }
+            c.out.chars_of(part(c.heap, v.at, v.len))
+        }
+    }
+    if !changed && count == had {
+        c.heap.truncate(c.heap_from)
+        c.vals.truncate(first)
+        return
+    }
+    if count == had {
+        for d in 0..count { c.vals[old + d] = c.vals[first + d] }
+        c.vals.truncate(first)
+    } else {
+        c.cells[k].vals = first.to_u32()
+        c.cells[k].val_count = count.to_u32()
+    }
+}
+
+@inline priv fn same(a: Slot, b: Slot) -> bool { a.kind == b.kind && a.name == b.name && a.key == b.key }
+
+/// Whether the outermost nodes of the new drawing are the same ones as before.
+fn Core.same_outline(c: Core, i: u64) -> bool {
+    let o: u32 = 0
+    let n: u32 = 0
+    let o_end = c.slot_count(i)
+    let n_end = c.slots.len().to_u32()
+    while o < o_end && n < n_end {
+        let a = c.slot(i, o)
+        let b = c.slots[n.to_u64()]
+        if !same(a, b) { return false }
+        o += a.size
+        n += b.size
+    }
+    o == o_end && n == n_end
+}
+
+// ── Patching slots ──────────────────────────────────────────────────────────────────────────
+
+/// Siblings to patch: old slots `o..o_end` into new slots `n..n_end` of `cell`, inside element
+/// `parent`.
+@derive(Copy) struct Range { cell: u32, parent: u32, o: u32, o_end: u32, n: u32, n_end: u32 }
+
+priv fn patch_list(mut ui: Ui, list: Range, mut old: Vec<Slot>, old_text: Vec<u8>) {
+    let l = list
+    let i = l.cell.to_u64()
+    while l.o < l.o_end && l.n < l.n_end {
+        let a = old[l.o.to_u64()]
+        let b = ui.core.slot(i, l.n)
+        if !same(a, b) { break }
+        patch_slot(mut ui, l.cell, mut old, old_text, l.o, l.n)
+        l.o += a.size
+        l.n += b.size
+    }
+    if l.o < l.o_end || l.n < l.n_end { patch_rest(mut ui, l, mut old, old_text) }
+}
+
+/// Patches one slot into its equal.
+priv fn patch_slot(mut ui: Ui, cell: u32, mut old: Vec<Slot>, old_text: Vec<u8>, o: u32, n: u32) {
+    let i = cell.to_u64()
+    let a = old[o.to_u64()]
+    let b = ui.core.slot(i, n)
+    ui.core.set_dom(i, n, a.dom)
+    match a.kind {
+        .Text => {
+            if !ui.core.same_text(i, n, a, old_text) {
+                ui.core.select(cell, n)
+                ui.core.out.op(OP_TEXT)
+                ui.core.write_text(i, n)
+            }
+        }
+        .Child => {
+            // Compared here, side by side, so an unchanged component's own memory is not touched.
+            if !ui.core.same_text(i, n, a, old_text) {
+                let props = ui.core.slot_bytes(i, n).to_vec()
+                let child = a.dom.to_u64()
+                ui.core.cells[child].props = ui.core.heap.len().to_u32()
+                ui.core.cells[child].props_len = props.len().to_u32()
+                ui.core.heap.push_bytes(props)
+                ui.core.mark(a.dom)
+            }
+        }
+        .Each => {
+            // What the items are made from may have changed along with this component.
+            ui.core.views[a.dom.to_u64()].check = true
+            ui.core.mark_view(a.dom)
+        }
+        .Element | .Svg => {
+            let o_kids = head_end(old, o + 1)
+            let n_kids = ui.core.after_head(i, n + 1)
+            ui.core.patch_head(cell, n, old, old_text, o + 1, o_kids, n + 1, n_kids)
+            let list = Range { cell, parent: n, o: o_kids, o_end: o + a.size, n: n_kids, n_end: n + b.size }
+            patch_list(mut ui, list, mut old, old_text)
+        }
+        .Attr | .On => {}
+    }
+}
+
+/// The first slot from `from` on that is not an attribute or handler.
+priv fn head_end(slots: Vec<Slot>, from: u32) -> u32 {
+    let at = from
+    while at.to_u64() < slots.len() {
+        let kind = slots[at.to_u64()].kind
+        if kind != .Attr && kind != .On { break }
+        at += 1
+    }
+    at
+}
+
+fn Core.same_text(c: Core, i: u64, n: u32, a: Slot, old_text: Vec<u8>) -> bool {
+    part(old_text, a.at, a.len) == c.slot_bytes(i, n)
+}
+
+fn Core.write_attr(mut c: Core, i: u64, n: u32) {
+    let name = c.slot(i, n).name
+    c.out.op(OP_ATTR)
+    c.out.w(name)
+    c.write_text(i, n)
+}
+
+/// Attributes of the element at slot `element`.
+fn Core.patch_head(mut c: Core, cell: u32, element: u32, old: Vec<Slot>, old_text: Vec<u8>, o: u32, o_end: u32, n: u32, n_end: u32) {
+    let i = cell.to_u64()
+    let selected = false
+    let at_o = o
+    let at_n = n
+    while at_o < o_end && at_n < n_end {
+        let a = old[at_o.to_u64()]
+        if !same(a, c.slot(i, at_n)) { break }
+        if a.kind == .Attr && !c.same_text(i, at_n, a, old_text) {
+            if !selected { c.select(cell, element); selected = true }
+            c.write_attr(i, at_n)
+        }
+        at_o += 1
+        at_n += 1
+    }
+    if at_o == o_end && at_n == n_end { return }
+    // An attribute came or went. Compare the rest by name.
+    for k in at_n..n_end {
+        let b = c.slot(i, k)
+        if b.kind != .Attr { continue }
+        let known = false
+        for j in at_o..o_end {
+            let a = old[j.to_u64()]
+            if a.kind == .Attr && a.name == b.name && c.same_text(i, k, a, old_text) { known = true }
+        }
+        if !known {
+            if !selected { c.select(cell, element); selected = true }
+            c.write_attr(i, k)
+        }
+    }
+    for j in at_o..o_end {
+        let a = old[j.to_u64()]
+        if a.kind != .Attr { continue }
+        let stays = false
+        for k in at_n..n_end {
+            let b = c.slot(i, k)
+            if b.kind == .Attr && b.name == a.name { stays = true }
+        }
+        if !stays {
+            if !selected { c.select(cell, element); selected = true }
+            c.out.op(OP_DROP)
+            c.out.w(a.name)
+        }
+    }
+}
+
+/// The part of a sibling list where old and new stop being the same.
+priv fn patch_rest(mut ui: Ui, l: Range, mut old: Vec<Slot>, old_text: Vec<u8>) {
+    let i = l.cell.to_u64()
+    let olds = starts(old, l.o, l.o_end)
+    let news: Vec<u32> = []
+    let walk = l.n
+    while walk < l.n_end { news.push(walk); walk += ui.core.slot(i, walk).size }
+    let o_end = olds.len()
+    let n_end = news.len()
+    while o_end > 0 && n_end > 0 && same(old[olds[o_end - 1].to_u64()], ui.core.slot(i, news[n_end - 1])) {
+        o_end -= 1
+        n_end -= 1
+    }
+
+    let host = if l.parent == NONE { ui.core.host } else { ui.core.known(l.cell, l.parent) }
+    ui.core.reveal(l, mut old, olds, host)
+    for k in 0..olds.len() - o_end { patch_slot(mut ui, l.cell, mut old, old_text, olds[o_end + k], news[n_end + k]) }
+    let tail = if l.parent == NONE { ui.core.tail } else { 0 }
+
+    if o_end == 0 {
+        let anchor = ui.core.anchor(i, news, n_end, tail)
+        create_run(mut ui, l.cell, news.view_of()[0..n_end], host, anchor)
+        return
+    }
+    let from = ui.core.match_middle(i, old, olds.view_of()[0..o_end], news.view_of()[0..n_end])
+    // `from` ends with one flag per old sibling: 1 if a new one took it over.
+    let kept: u64 = 0
+    for k in 0..o_end { if from[n_end + k] == 1 { kept += 1 } }
+    let all = kept == 0 && o_end == olds.len() && l.parent != NONE && l.o == head_end(old, old[l.o.to_u64()].parent + 1)
+    if all { ui.core.out.op(OP_CLEAR); ui.core.out.w(host) }
+    for k in 0..o_end {
+        if from[n_end + k] == 1 { continue }
+        if !all { ui.core.remove_slot(old[olds[k].to_u64()]) }
+        dispose_slots(mut ui, old, olds[k], olds[k] + old[olds[k].to_u64()].size)
+    }
+    if kept == 0 {
+        let anchor = ui.core.anchor(i, news, n_end, tail)
+        create_run(mut ui, l.cell, news.view_of()[0..n_end], host, anchor)
+        return
+    }
+
+    // From the last to the first, so the node to insert before is always in place already.
+    let stays = longest_rising(from, n_end)
+    let k = n_end
+    while k > 0 {
+        k -= 1
+        if from[k] == NONE {
+            let last = k + 1
+            while k > 0 && from[k - 1] == NONE { k -= 1 }
+            let anchor = ui.core.anchor(i, news, last, tail)
+            create_run(mut ui, l.cell, news.view_of()[k..last], host, anchor)
+        } else {
+            patch_slot(mut ui, l.cell, mut old, old_text, olds[from[k].to_u64()], news[k])
+            if !stays[k] {
+                let anchor = ui.core.anchor(i, news, k + 1, tail)
+                ui.core.move_slot(ui.core.slot(i, news[k]), host, anchor)
+            }
+        }
+    }
+}
+
+priv fn starts(slots: Vec<Slot>, from: u32, end: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let at = from
+    while at < end {
+        out.push(at)
+        at += slots[at.to_u64()].size
+    }
+    out
+}
+
+/// The node to insert before: the first one among the new siblings from `k` on, else `tail`.
+fn Core.anchor(c: Core, i: u64, news: Vec<u32>, k: u64, tail: u32) -> u32 {
+    for at in k..news.len() {
+        let id = c.first_dom_slot(c.slot(i, news[at]))
+        if id != 0 { return id }
+    }
+    tail
+}
+
+@inline @overflow(wrap)
+priv fn ident(s: Slot) -> u64 { std.hash.mix64(s.key ^ (s.name.to_u64() << 8) ^ (kind_number(s.kind) << 48)) }
+
+/// For each new sibling, the index of the old one it continues, or NONE. After those, a 1 for
+/// each old sibling that was taken. Several without a key are matched in order.
+fn Core.match_middle(mut c: Core, i: u64, old: Vec<Slot>, olds: [u32], news: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(news.len() + olds.len())
+    let size: u64 = 16
+    while size < olds.len() * 2 { size *= 2 }
+    if c.table.len() < size { c.table = Vec.filled(size, NONE) } else { for k in 0..size { c.table[k] = NONE } }
+    // Equal ones hang on one table entry, first to last, so taking the next is one step.
+    let head: Vec<u32> = Vec.filled(olds.len(), NONE)
+    let chain: Vec<u32> = Vec.filled(olds.len(), NONE)
+    let k = olds.len()
+    while k > 0 {
+        k -= 1
+        let s = old[olds[k].to_u64()]
+        let at = ident(s) & (size - 1)
+        while c.table[at] != NONE && !same(old[olds[c.table[at].to_u64()].to_u64()], s) { at = (at + 1) & (size - 1) }
+        if c.table[at] == NONE { c.table[at] = k.to_u32() }
+        let entry = c.table[at].to_u64()
+        chain[k] = head[entry]
+        head[entry] = k.to_u32()
+    }
+    let taken: Vec<u32> = Vec.filled(olds.len(), 0)
+    for n in news {
+        let s = c.slot(i, n)
+        let at = ident(s) & (size - 1)
+        while c.table[at] != NONE && !same(old[olds[c.table[at].to_u64()].to_u64()], s) { at = (at + 1) & (size - 1) }
+        let found = if c.table[at] == NONE { NONE } else { head[c.table[at].to_u64()] }
+        if found != NONE {
+            head[c.table[at].to_u64()] = chain[found.to_u64()]
+            taken[found.to_u64()] = 1
+        }
+        out.push(found)
+    }
+    out.append_copy(taken)
+    out
+}
+
+/// Marks a longest rising run among the first `n` numbers. Those siblings need no move.
+priv fn longest_rising(xs: Vec<u32>, n: u64) -> Vec<bool> {
+    let keep: Vec<bool> = Vec.filled(n, false)
+    let tails: Vec<u32> = []
+    let prev: Vec<u32> = Vec.filled(n, NONE)
+    for i in 0..n {
+        if xs[i] == NONE { continue }
+        let lo: u64 = 0
+        let hi = tails.len()
+        // Mostly in order already: try the end first.
+        if hi > 0 && xs[tails[hi - 1].to_u64()] < xs[i] { lo = hi }
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if xs[tails[mid].to_u64()] < xs[i] { lo = mid + 1 } else { hi = mid }
+        }
+        if lo > 0 { prev[i] = tails[lo - 1] }
+        if lo == tails.len() { tails.push(i.to_u32()) } else { tails[lo] = i.to_u32() }
+    }
+    if tails.len() == 0 { return move keep }
+    let i = tails[tails.len() - 1]
+    while i != NONE {
+        keep[i.to_u64()] = true
+        i = prev[i.to_u64()]
+    }
+    keep
+}
+
+// ── Finding nodes ───────────────────────────────────────────────────────────────────────────
+
+/// Selects the DOM node of slot `n` for the next edits, walking from the nearest one with an id.
+fn Core.select(mut c: Core, cell: u32, n: u32) {
+    let i = cell.to_u64()
+    let dom = c.slot(i, n).dom
+    if dom != 0 {
+        c.out.quiet(OP_AT)
+        c.out.w(dom)
+        return
+    }
+    let steps: Vec<u32> = []
+    let at = n
+    while dom == 0 {
+        let parent = c.slot(i, at).parent
+        // Outermost nodes always have an id.
+        assert parent != NONE
+        steps.push(c.position(i, parent, at))
+        at = parent
+        dom = c.slot(i, at).dom
+    }
+    c.out.quiet(OP_WALK)
+    c.out.w(dom)
+    c.out.w(steps.len().to_u32())
+    let k = steps.len()
+    while k > 0 { k -= 1; c.out.w(steps[k]) }
+}
+
+/// How many DOM nodes come before slot `n` in the element `parent`.
+fn Core.position(c: Core, i: u64, parent: u32, n: u32) -> u32 {
+    let count: u32 = 0
+    let at = c.after_head(i, parent + 1)
+    while at < n {
+        let s = c.slot(i, at)
+        count += c.dom_count_slot(s)
+        at += s.size
+    }
+    count
+}
+
+fn Core.dom_count_slot(c: Core, s: Slot) -> u32 {
+    match s.kind {
+        .Child => c.dom_count_cell(s.dom)
+        .Each => {
+            let count: u32 = 0
+            for cell in c.views[s.dom.to_u64()].cells { count += c.dom_count_cell(cell) }
+            count
+        }
+        _ => 1
+    }
+}
+
+fn Core.dom_count_cell(c: Core, cell: u32) -> u32 {
+    let i = cell.to_u64()
+    if c.cells[i].shape != NONE { return 1 }
+    let count: u32 = 0
+    let at: u32 = 0
+    while at < c.slot_count(i) {
+        let s = c.slot(i, at)
+        count += c.dom_count_slot(s)
+        at += s.size
+    }
+    count
+}
+
+fn Core.new_dom(mut c: Core, cell: u32) -> u32 {
+    if c.free_dom.try_pop() is .Some(id) {
+        c.owner[id.to_u64()] = cell
+        return id
+    }
+    c.owner.push(cell)
+    (c.owner.len() - 1).to_u32()
+}
+
+fn Core.forget(mut c: Core, id: u32) {
+    c.owner[id.to_u64()] = NONE
+    c.free_dom.push(id)
+    c.out.forget(id)
+}
+
+/// The id of slot `n`'s DOM node, giving it one if needed.
+fn Core.known(mut c: Core, cell: u32, n: u32) -> u32 {
+    let i = cell.to_u64()
+    let id = c.slot(i, n).dom
+    if id != 0 { return id }
+    c.loosen(i)
+    c.select(cell, n)
+    id = c.new_dom(cell)
+    c.out.quiet(OP_KEEP)
+    c.out.w(id)
+    c.set_dom(i, n, id)
+    id
+}
+
+/// Gives every old sibling that is left an id.
+fn Core.reveal(mut c: Core, l: Range, mut old: Vec<Slot>, olds: Vec<u32>, host: u32) {
+    let unknown = false
+    for o in olds { if !is_part(old[o.to_u64()]) && old[o.to_u64()].dom == 0 { unknown = true; break } }
+    if !unknown { return }
+    c.out.quiet(OP_REVEAL)
+    c.out.w(host)
+    c.out.w(c.position(l.cell.to_u64(), l.parent, l.n))
+    for o in olds {
+        let s = old[o.to_u64()]
+        if is_part(s) || s.dom != 0 { c.out.w(SKIP_BIT | c.dom_count_slot(s)); continue }
+        let id = c.new_dom(l.cell)
+        old[o.to_u64()].dom = id
+        c.out.w(id)
+    }
+    c.out.w(NONE)
+}
+
+/// A slot that stands for components instead of a DOM node.
+@inline priv fn is_part(s: Slot) -> bool { s.kind == .Child || s.kind == .Each }
+
+/// First DOM node of a slot, or 0 if there is none.
+fn Core.first_dom_slot(c: Core, s: Slot) -> u32 {
+    if s.kind == .Child { return c.first_dom_cell(s.dom) }
+    if s.kind != .Each { return s.dom }
+    for cell in c.views[s.dom.to_u64()].cells {
+        let id = c.first_dom_cell(cell)
+        if id != 0 { return id }
+    }
+    0
+}
+
+fn Core.first_dom_cell(c: Core, cell: u32) -> u32 {
+    let i = cell.to_u64()
+    if c.cells[i].shape != NONE { return c.cells[i].dom }
+    let at: u32 = 0
+    while at < c.slot_count(i) {
+        let s = c.slot(i, at)
+        let id = c.first_dom_slot(s)
+        if id != 0 { return id }
+        at += s.size
+    }
+    0
+}
+
+/// The slot a component has in its parent. Remembered from last time, and usually still there or
+/// close by after a change to the list.
+fn Core.slot_of(mut c: Core, cell: u32) -> u32 {
+    let up = c.cells[cell.to_u64()].parent.to_u64()
+    let hint = c.cells[cell.to_u64()].at
+    let count = c.slot_count(up)
+    let off: u32 = 0
+    while off <= hint || hint + off < count {
+        for at in [hint + off, if off <= hint { hint - off } else { count }] {
+            if at >= count { continue }
+            let s = c.slot(up, at)
+            if s.kind == .Child && s.dom == cell { c.cells[cell.to_u64()].at = at; return at }
+        }
+        off += 1
+    }
+    assert false
+    0
+}
+
+/// The place an item has in its view, found the same way.
+fn Core.place_of(mut c: Core, cell: u32) -> u64 {
+    let v = c.cells[cell.to_u64()].view.to_u64()
+    let hint = c.cells[cell.to_u64()].at.to_u64()
+    let count = c.views[v].cells.len()
+    let off: u64 = 0
+    while off <= hint || hint + off < count {
+        for at in [hint + off, if off <= hint { hint - off } else { count }] {
+            if at < count && c.views[v].cells[at] == cell { c.cells[cell.to_u64()].at = at.to_u32(); return at }
+        }
+        off += 1
+    }
+    assert false
+    0
+}
+
+/// The slot in its parent that a component is in: its own, or that of its list.
+fn Core.holder_slot(mut c: Core, cell: u32) -> u32 {
+    let v = c.cells[cell.to_u64()].view
+    if v == NONE { c.slot_of(cell) } else { c.view_slot(v) }
+}
+
+/// Id of the element that holds a component's outermost nodes.
+fn Core.host_of(mut c: Core, cell: u32) -> u32 {
+    let at = cell
+    while c.cells[at.to_u64()].parent != NONE {
+        let up = c.cells[at.to_u64()].parent
+        let n = c.holder_slot(at)
+        let element = c.slot(up.to_u64(), n).parent
+        if element != NONE { return c.known(up, element) }
+        at = up
+    }
+    0
+}
+
+/// First DOM node after a component in the same element, or 0.
+fn Core.next_after(mut c: Core, cell: u32) -> u32 {
+    let up = c.cells[cell.to_u64()].parent
+    if up == NONE { return 0 }
+    let v = c.cells[cell.to_u64()].view
+    if v != NONE {
+        let place = c.place_of(cell)
+        return c.view_anchor(v, place + 1)
+    }
+    let n = c.slot_of(cell)
+    c.next_after_slot(up, n)
+}
+
+fn Core.next_after_slot(mut c: Core, cell: u32, slot: u32) -> u32 {
+    let i = cell.to_u64()
+    let s = c.slot(i, slot)
+    let element = s.parent
+    let end = if element == NONE { c.slot_count(i) } else { element + c.slot(i, element).size }
+    let n = slot + s.size
+    while n < end {
+        let x = c.slot(i, n)
+        let id = if is_part(x) { c.first_dom_slot(x) } else { c.known(cell, n) }
+        if id != 0 { return id }
+        n += x.size
+    }
+    if element != NONE { return 0 }
+    c.next_after(cell)
+}
+
+// ── Removing and moving ─────────────────────────────────────────────────────────────────────
+
+fn Core.remove_slot(mut c: Core, s: Slot) {
+    match s.kind {
+        .Child => c.remove_cell(s.dom)
+        .Each => { for k in 0..c.views[s.dom.to_u64()].cells.len() { let cell = c.views[s.dom.to_u64()].cells[k]; c.remove_cell(cell) } }
+        _ => { c.out.op(OP_REMOVE); c.out.w(s.dom) }
+    }
+}
+
+fn Core.remove_cell(mut c: Core, cell: u32) {
+    let i = cell.to_u64()
+    if c.cells[i].shape != NONE { c.out.op(OP_REMOVE); c.out.w(c.cells[i].dom); return }
+    let at: u32 = 0
+    while at < c.slot_count(i) {
+        let s = c.slot(i, at)
+        c.remove_slot(s)
+        at += s.size
+    }
+}
+
+fn Core.move_slot(mut c: Core, s: Slot, host: u32, before: u32) {
+    match s.kind {
+        .Child => c.move_cell(s.dom, host, before)
+        .Each => { for k in 0..c.views[s.dom.to_u64()].cells.len() { let cell = c.views[s.dom.to_u64()].cells[k]; c.move_cell(cell, host, before) } }
+        _ => { c.out.op(OP_MOVE); c.out.w(s.dom); c.out.w(host); c.out.w(before) }
+    }
+}
+
+fn Core.move_cell(mut c: Core, cell: u32, host: u32, before: u32) {
+    let i = cell.to_u64()
+    if c.cells[i].shape != NONE { c.out.op(OP_MOVE); c.out.w(c.cells[i].dom); c.out.w(host); c.out.w(before); return }
+    let at: u32 = 0
+    while at < c.slot_count(i) {
+        let s = c.slot(i, at)
+        c.move_slot(s, host, before)
+        at += s.size
+    }
+}
+
+/// Lets go of the ids, components and state behind slots that left the page.
+priv fn dispose_slots(mut ui: Ui, slots: Vec<Slot>, from: u32, end: u32) {
+    for k in from..end {
+        let s = slots[k.to_u64()]
+        match s.kind {
+            .Child => dispose_cell(mut ui, s.dom)
+            .Each => dispose_view(mut ui, s.dom)
+            _ => { if s.dom != 0 { ui.core.forget(s.dom) } }
+        }
+    }
+}
+
+priv fn dispose_view(mut ui: Ui, v: u32) {
+    let k = v.to_u64()
+    let cells = std.mem.take(mut ui.core.views[k].cells)
+    for cell in cells { dispose_cell(mut ui, cell) }
+    let l = ui.core.views[k].list.to_u64()
+    ui.core.lists[l].views.retain { x => x != v }
+    ui.core.views[k] = View {}
+    ui.core.free_views.push(v)
+}
+
+priv fn dispose_cell(mut ui: Ui, i: u32) {
+    let k = i.to_u64()
+    let cell = ui.core.cells[k]
+    if cell.hooks > 0 && cell.body != NONE {
+        for h in 0..cell.hooks {
+            if ui.core.bodies[cell.body.to_u64()].hooks[h.to_u64()].unmount { replay(mut ui, i, NONE, h, .Nothing, 0, 0) }
+        }
+    }
+    if cell.shape != NONE {
+        ui.core.forget(cell.dom)
+        if ui.core.shapes[cell.shape.to_u64()].holders.len() > 0 {
+            for d in 0..cell.val_count {
+                let child = ui.core.vals[(cell.vals + d).to_u64()].child
+                if child != NONE { dispose_cell(mut ui, child) }
+            }
+        }
+    }
+    if cell.body != NONE {
+        let b = cell.body.to_u64()
+        let slots = std.mem.take(mut ui.core.bodies[b].slots)
+        if slots.len() > 0 { dispose_slots(mut ui, slots, 0, slots.len().to_u32()) }
+        ui.core.drop_hooks(b)
+        ui.core.bodies[b] = Body {}
+        ui.core.free_bodies.push(cell.body)
+    }
+    ui.core.cells[k].alive = false
+    ui.core.free.push(i)
+}

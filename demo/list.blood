@@ -1,0 +1,101 @@
+namespace demo
+
+@derive(bind.Pack) pub struct Item { name: str, done: bool = false }
+
+@derive(bind.Pack) pub struct List {}
+
+impl varney.Component for List {
+    fn name() -> str { "List" }
+    fn draw(_l: List, mut ui: varney.Ui) {
+        let items = ui.use_list<Item>([
+            Item { name: "Rye bread" }, Item { name: "Apples" }, Item { name: "Oat milk", done: true }, Item { name: "Coffee" },
+        ])
+
+        ui.div(class: "head") { mut ui =>
+            ui.h2("Shopping list")
+            ui.put(Left { items })
+            ui.put(Clock {})
+        }
+        ui.put(AddItem { items })
+        ui.ul() { mut ui => ui.each(items) { item => Row { item } } }
+        ui.div(class: "tools") { mut ui =>
+            ui.button("Reverse") { mut ui => items.reverse(mut ui) }
+            ui.button("Sort A to Z") { mut ui => items.sort_by(mut ui) { a, b => a.name.cmp(b.name) } }
+            ui.button("Clear bought") { mut ui => items.retain(mut ui) { it => !it.done } }
+        }
+    }
+}
+
+@derive(bind.Pack) pub struct Row { item: varney.Item<Item> }
+
+impl varney.Component for Row {
+    fn name() -> str { "Row" }
+    fn draw(r: Row, mut ui: varney.Ui) {
+        let it = r.item.get(mut ui)
+        // Belongs to this row and follows it wherever the list moves it.
+        let amount = ui.use_state(1u64)
+
+        ui.li(class: if it.done { "done" } else { "" }) { mut ui =>
+            ui.el("label") { mut ui =>
+                ui.checkbox(checked: it.done) { mut ui, on => r.item.update(mut ui) { mut it => it.done = on } }
+                ui.span(it.name)
+            }
+            ui.button("−", label: "One less ${it.name}", disabled: amount.value == 1) { mut ui =>
+                amount.set(mut ui, amount.value - 1)
+            }
+            ui.span("${amount.value}", class: "amount")
+            ui.button("+", label: "One more ${it.name}") { mut ui => amount.set(mut ui, amount.value + 1) }
+        }
+    }
+}
+
+/// Reads the whole list, so it runs after every change to it.
+@derive(bind.Pack) pub struct Left { items: varney.List<Item> }
+
+impl varney.Component for Left {
+    fn name() -> str { "Left" }
+    fn draw(c: Left, mut ui: varney.Ui) {
+        let all = c.items.get(mut ui)
+        let left = all.filter({ it => !it.done }).len()
+        ui.use_effect(left) { mut ui => ui.send("title", "$left left to buy") }
+        ui.p("$left of ${all.len()} left")
+    }
+}
+
+@derive(bind.Pack) pub struct AddItem { items: varney.List<Item> }
+
+impl varney.Component for AddItem {
+    fn name() -> str { "AddItem" }
+    fn draw(a: AddItem, mut ui: varney.Ui) {
+        let draft = ui.use_state("")
+        let empty = draft.value.trim().len() == 0
+
+        ui.el("form", class: "add") { mut ui =>
+            ui.on_submit { mut ui =>
+                if empty { return }
+                a.items.push(mut ui, Item { name: draft.value.trim() })
+                draft.set(mut ui, "")
+            }
+            ui.input(value: draft.value.clone(), placeholder: "Add something", label: "New item", id: "new-item") { mut ui, text =>
+                draft.set(mut ui, text.clone())
+            }
+            ui.button("Add", kind: "submit", disabled: empty) { _ => }
+        }
+    }
+}
+
+@derive(bind.Pack) pub struct Clock {}
+
+impl varney.Component for Clock {
+    fn name() -> str { "Clock" }
+    fn draw(_c: Clock, mut ui: varney.Ui) {
+        let seconds = ui.use_state(0u64)
+        ui.on_message("tick") { mut ui, _ => seconds.update(mut ui) { mut s => s += 1 } }
+        ui.span("open for ${seconds.value} s", class: "clock")
+    }
+}
+
+@export("varney")
+pub fn export(root: u64, op: u32, mut data: [u8]) -> u64 {
+    varney.serve(root, op, mut data, List {}) { mut c => c.add<Row>(); c.add<Left>(); c.add<AddItem>(); c.add<Clock>() }
+}

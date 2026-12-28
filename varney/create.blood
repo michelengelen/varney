@@ -1,0 +1,241 @@
+namespace varney
+
+const MAX_ELEMENT_SHAPES: u64 = 4096
+
+/// Draws the whole app for the first time.
+priv fn mount(mut ui: Ui, move props: Vec<u8>) {
+    ui.core.heap.push_bytes(props)
+    let i = ui.core.new_cell(0, NONE, NONE, 0, false, 0, props.len().to_u32())
+    ui.core.out.quiet(OP_INTO)
+    ui.core.out.w(0)
+    ui.core.out.w(0)
+    create_cell(mut ui, i)
+    ui.core.out.quiet(OP_DONE)
+}
+
+/// Draws a new component and puts it in place.
+priv fn create_cell(mut ui: Ui, i: u32) {
+    ui.core.start_draw(i)
+    run_kind(mut ui, i)
+    created(mut ui, i)
+}
+
+@inline priv fn run_kind(mut ui: Ui, i: u32) {
+    let run = ui.components.kinds[ui.core.cells[i.to_u64()].kind.to_u64()].run
+    run(mut ui, i)
+}
+
+/// Puts a component that was just drawn for the first time in place.
+priv fn created(mut ui: Ui, i: u32) {
+    let k = i.to_u64()
+    if ui.core.finish_draw() {
+        let shape = ui.core.make(i)
+        if ui.core.shapes[shape.to_u64()].holders.len() == 0 { return }
+        let holders = ui.core.shapes[shape.to_u64()].holders.clone()
+        for holder in holders { fill(mut ui, i, holder) }
+        return
+    }
+    let b = ui.core.body_of(k)
+    ui.core.bodies[b].slots = std.mem.take(mut ui.core.slots)
+    ui.core.bodies[b].text = std.mem.take(mut ui.core.text)
+    let n: u32 = 0
+    while n < ui.core.slot_count(k) {
+        create(mut ui, i, n)
+        n += ui.core.slot(k, n).size
+    }
+    ui.core.tighten(i)
+}
+
+/// Has the browser copy the expected shape with the values just drawn.
+fn Core.make(mut c: Core, i: u32) -> u32 {
+    let g = c.guess
+    let s = g.to_u64()
+    c.guess = NONE
+    if !c.shapes[s].sent { c.send_shape(g) }
+    let id = c.new_dom(i)
+    let count = c.vals.len() - c.vals_from
+    let k = i.to_u64()
+    c.cells[k].shape = g
+    c.cells[k].vals = c.vals_from.to_u32()
+    c.cells[k].val_count = count.to_u32()
+    c.cells[k].dom = id
+    c.write_copy(g, id, c.vals_from, count)
+    g
+}
+
+/// Writes the instruction for a copy of `shape` with the values from `first` on. Leaves out the
+/// ones the browser's own copy says already.
+fn Core.write_copy(mut c: Core, shape: u32, id: u32, first: u64, count: u64) {
+    let s = shape.to_u64()
+    c.out.make(shape, id)
+    for d in 0..count {
+        let v = c.vals[first + d]
+        let now = c.shapes[s].now[d]
+        if c.shapes[s].slots[c.shapes[s].dyns[d].to_u64()].kind == .Child { continue }
+        let bytes = part(c.heap, v.at, v.len)
+        if now.len == v.len && part(c.heap, now.at, now.len) == bytes { c.out.w(SAME); continue }
+        c.out.chars_of(bytes)
+        c.shapes[s].now[d] = v
+    }
+    c.out.made()
+}
+
+/// Creates one slot of a component with everything in it and puts it in place.
+priv fn create(mut ui: Ui, cell: u32, n: u32) {
+    let i = cell.to_u64()
+    let s = ui.core.slot(i, n)
+    match s.kind {
+        .Text => {
+            let id = ui.core.new_dom(cell)
+            ui.core.set_dom(i, n, id)
+            ui.core.out.op(OP_NEW_TEXT)
+            ui.core.out.w(id)
+            ui.core.write_text(i, n)
+        }
+        .Element | .Svg => create_element(mut ui, cell, n)
+        .Child => {
+            let props = ui.core.slot_bytes(i, n).to_vec()
+            let from = ui.core.heap.len().to_u32()
+            ui.core.heap.push_bytes(props)
+            let svg = if s.parent == NONE { ui.core.cells[i].svg } else { ui.core.slot(i, s.parent).kind == .Svg }
+            let child = ui.core.new_cell(s.name, cell, NONE, n, svg, from, props.len().to_u32())
+            ui.core.set_dom(i, n, child)
+            create_cell(mut ui, child)
+        }
+        .Each => create_view(mut ui, cell, n)
+        .Attr | .On => {}
+    }
+}
+
+fn Core.set_dom(mut c: Core, i: u64, n: u32, dom: u32) {
+    let cell = c.cells[i]
+    if cell.shape == NONE { c.bodies[cell.body.to_u64()].slots[n.to_u64()].dom = dom; return }
+    let d = c.shapes[cell.shape.to_u64()].slots[n.to_u64()].dom
+    assert d != 0
+    c.vals[(cell.vals + d - 1).to_u64()].child = dom
+}
+
+fn Core.write_text(mut c: Core, i: u64, n: u32) {
+    let cell = c.cells[i]
+    if cell.shape == NONE {
+        let s = c.bodies[cell.body.to_u64()].slots[n.to_u64()]
+        c.out.chars_of(part(c.bodies[cell.body.to_u64()].text, s.at, s.len))
+        return
+    }
+    let s = c.shapes[cell.shape.to_u64()].slots[n.to_u64()]
+    if s.dom != 0 && s.dom <= cell.val_count {
+        let v = c.vals[(cell.vals + s.dom - 1).to_u64()]
+        c.out.chars_of(part(c.heap, v.at, v.len))
+    } else {
+        c.out.chars_of(part(c.shapes[cell.shape.to_u64()].text, s.at, s.len))
+    }
+}
+
+/// Creates an element of a component that has slots of its own.
+priv fn create_element(mut ui: Ui, cell: u32, n: u32) {
+    let i = cell.to_u64()
+    let id = ui.core.new_dom(cell)
+    ui.core.set_dom(i, n, id)
+    let b = ui.core.cells[i].body.to_u64()
+    let end = n + ui.core.bodies[b].slots[n.to_u64()].size
+
+    // What is there apart from units, and which elements hold units.
+    let hash: u64 = 17
+    let holders: Vec<u32> = []
+    let copyable = true
+    let k = n
+    while k < end {
+        let s = ui.core.bodies[b].slots[k.to_u64()]
+        if k != n && is_unit(s) {
+            if holders.len() == 0 || !holders.contains(s.parent) { holders.push(s.parent) }
+            k += s.size
+            continue
+        }
+        // A form field's live value would be copied along with it.
+        if s.kind == .Attr && (s.name == N_VALUE || s.name == N_CHECKED) { copyable = false }
+        let up: u64 = if k == n { 0 } else { (k - s.parent).to_u64() }
+        hash = stir(hash, kind_number(s.kind) | (s.name.to_u64() << 8) | (up << 40))
+        k += 1
+    }
+    let known = ui.core.shape_ids.find(hash)
+    // The distance to the parent counts units in between, which a shape does not have.
+    if copyable && holders.len() == 0 && (known != NONE || ui.core.shapes.len() < MAX_ELEMENT_SHAPES) {
+        ui.core.copy_element(b, n, end, id, hash, known)
+    } else {
+        ui.core.out.op(OP_BUILD)
+        ui.core.out.w(id)
+        write_tree(mut ui.core.out, ui.core.bodies[b].slots, ui.core.bodies[b].text, n)
+    }
+    for holder in holders { fill(mut ui, cell, holder) }
+}
+
+/// Creates an element without units in it. The first of a shape is built, later ones are copies.
+fn Core.copy_element(mut c: Core, b: u64, n: u32, end: u32, id: u32, hash: u64, known: u32) {
+    if known == NONE {
+        let slots: Vec<Slot> = Vec.with_capacity((end - n).to_u64())
+        let text: Vec<u8> = []
+        for k in n..end {
+            let s = c.bodies[b].slots[k.to_u64()]
+            let from = text.len().to_u32()
+            text.push_bytes(part(c.bodies[b].text, s.at, s.len))
+            slots.push(Slot { at: from, key: NO_KEY, parent: if k == n { NONE } else { s.parent - n }, dom: 0, ..s })
+        }
+        c.shape_ids.add(hash, c.shapes.len().to_u32())
+        c.shapes.push(new_shape(slots, text))
+        c.out.op(OP_BUILD)
+        c.out.w(id)
+        write_tree(mut c.out, c.bodies[b].slots, c.bodies[b].text, n)
+        return
+    }
+    let first = c.vals.len()
+    if !c.shapes[known.to_u64()].sent { c.send_shape(known) }
+    c.guess = known
+    c.vals_from = first
+    for _d in 0..c.shapes[known.to_u64()].dyns.len() { c.vals.push(Val { at: 0, len: 0 }) }
+    for k in n..end {
+        let s = c.bodies[b].slots[k.to_u64()]
+        if s.kind != .Text && s.kind != .Attr { continue }
+        let t = c.shapes[known.to_u64()].slots[(k - n).to_u64()]
+        let bytes = part(c.bodies[b].text, s.at, s.len)
+        let d = t.dom
+        if d == 0 {
+            if part(c.shapes[known.to_u64()].text, t.at, t.len) == bytes { continue }
+            d = c.promote(k - n).to_u32() + 1
+        }
+        c.vary((d - 1).to_u64(), bytes)
+    }
+    c.guess = NONE
+    c.write_copy(known, id, first, c.vals.len() - first)
+    c.vals.truncate(first)
+}
+
+/// Creates the units in element `holder`, between the nodes that are there already.
+priv fn fill(mut ui: Ui, cell: u32, holder: u32) {
+    let i = cell.to_u64()
+    ui.core.select(cell, holder)
+    ui.core.out.quiet(OP_FILL)
+    let end = holder + ui.core.slot(i, holder).size
+    let k = ui.core.after_head(i, holder + 1)
+    let passed: u32 = 0
+    while k < end {
+        let s = ui.core.slot(i, k)
+        if is_unit(s) {
+            if passed > 0 { ui.core.out.quiet(OP_SKIP); ui.core.out.w(passed); passed = 0 }
+            create(mut ui, cell, k)
+        } else {
+            passed += 1
+        }
+        k += s.size
+    }
+    ui.core.out.quiet(OP_DONE)
+}
+
+/// Creates a run of new siblings and puts them before `anchor`.
+priv fn create_run(mut ui: Ui, cell: u32, news: [u32], host: u32, anchor: u32) {
+    if news.len() == 0 { return }
+    ui.core.out.quiet(OP_INTO)
+    ui.core.out.w(host)
+    ui.core.out.w(anchor)
+    for n in news { create(mut ui, cell, n) }
+    ui.core.out.quiet(OP_DONE)
+}

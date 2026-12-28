@@ -1,0 +1,1 @@
+Package { name: "bench", deps: [Dep { name: "varney" }, Dep { name: "table", allow_ffi: true }] }

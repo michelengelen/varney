@@ -1,0 +1,2 @@
+/// A page that keeps changing at random. `test/fuzz.mjs` compares it with what it should be.
+Package { name: "fuzz", caps: [], deps: [Dep { name: "varney", caps: [] }], ffi: Ffi { symbols: ["varney", "varney_html"] } }

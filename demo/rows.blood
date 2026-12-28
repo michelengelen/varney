@@ -1,0 +1,49 @@
+namespace demo
+
+/// A hundred thousand rows, of which only the ones in sight are on the page.
+@derive(bind.Pack) pub struct Line { id: u64, name: str }
+
+@derive(bind.Pack) pub struct Many {}
+
+impl varney.Component for Many {
+    fn name() -> str { "Many" }
+    fn draw(_m: Many, mut ui: varney.Ui) {
+        let rows = ui.use_list<Line>([])
+        let picked = ui.use_signal(0u64)
+        let win = ui.use_window(rows, row: 44, height: 396)
+        ui.on_message("fill") { mut ui, n =>
+            let count = std.num.parse_u64(n) ?? 0
+            rows.set(mut ui, [Line { id, name: "Row number $id" } for id in 1..count + 1])
+            picked.set(mut ui, 0)
+        }
+        ui.on_message("keep") { mut ui, n => let keep = std.num.parse_u64(n) ?? 0; rows.retain(mut ui) { x => x.id <= keep } }
+
+        ui.window(win, class: "many") { item => ManyRow { item, picked } }
+        ui.div(class: "tools") { mut ui =>
+            ui.button("Reverse all") { mut ui => rows.reverse(mut ui) }
+            ui.button("Sort by name") { mut ui => rows.sort_by(mut ui) { a, b => a.name.cmp(b.name) } }
+            ui.button("Remove every other") { mut ui =>
+                let odd = false
+                rows.retain(mut ui) { _ => { odd = !odd; odd } }
+            }
+            ui.button("Refill") { mut ui => rows.set(mut ui, [Line { id, name: "Row number $id" } for id in 1..100001u64]) }
+        }
+    }
+}
+
+@derive(bind.Pack) pub struct ManyRow { item: varney.Item<Line>, picked: varney.Signal<u64> }
+
+impl varney.Component for ManyRow {
+    fn name() -> str { "ManyRow" }
+    fn draw(r: ManyRow, mut ui: varney.Ui) {
+        let line = r.item.get(mut ui)
+        ui.div(class: if r.picked.is(mut ui, line.id) { "row on" } else { "row" }) { mut ui =>
+            ui.span("${line.id}")
+            ui.button(line.name) { mut ui => r.picked.set(mut ui, line.id) }
+            ui.button("Remove", label: "Remove ${line.name}") { mut ui => r.item.remove(mut ui) }
+        }
+    }
+}
+
+@export("rows")
+pub fn rows(root: u64, op: u32, mut data: [u8]) -> u64 { varney.serve(root, op, mut data, Many {}) { mut c => c.add<ManyRow>() } }

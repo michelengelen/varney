@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.blood/
+package-lock.json
+*.tgz

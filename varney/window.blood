@@ -1,0 +1,49 @@
+namespace varney
+
+/// A scrolling box that only has the rows of a list you can see, so a hundred thousand rows cost
+/// as much as thirty. All rows have the same height, which their CSS has to agree with.
+///
+/// ```blood
+/// let win = ui.use_window(rows, row: 32, height: 480)
+/// ui.window(win) { item => Row { item } }
+/// ```
+///
+/// Rows leave the page when they scroll out of sight, and state they keep themselves goes with
+/// them. Keep what should last in the list.
+@derive(Copy) pub struct Window<T> { list: List<T>, size: WindowSize, step: State<u32>, count: u64 }
+
+@derive(Copy) pub struct WindowSize {
+    /// Height of a row and of the box, in CSS pixels.
+    pub row: u32
+    pub height: u32
+    /// Rows kept ready above and below. More of them means scrolling draws less often.
+    pub spare: u32 = 8
+}
+
+pub fn Ui.use_window<T: bind.Pack>(mut ui: Ui, list: List<T>, size: WindowSize) -> Window<T> {
+    assert size.row > 0
+    // Only every few rows does scrolling change this, so most scroll events draw nothing.
+    let step = ui.use_state(0u32)
+    Window { list, size, step, count: list.len(mut ui) }
+}
+
+pub fn Ui.window<T: bind.Pack, C: Component + bind.Pack>(mut ui: Ui, w: Window<T>, p: Props = Props {}, f: (Item<T>) -> C) {
+    let s = w.size
+    let stride = std.num.max(s.spare / 2, 1)
+    let first = w.step.value * stride
+    let from = first - std.num.min(first, s.spare)
+    let count = s.height / s.row + 2 + stride + 2 * s.spare
+    // After the list got shorter the browser scrolls back by itself, but only once this is drawn.
+    let total = w.count
+    let last = if total > count.to_u64() { (total - count.to_u64()).to_u32() } else { 0 }
+    from = std.num.min(from, last)
+    if ui.begin("div", p) {
+        ui.attr("style", "overflow:auto;contain:strict;overflow-anchor:none;height:${s.height}px")
+        ui.attr("tabindex", "0")
+        ui.on("scroll") { mut ui, e => w.step.set(mut ui, (e.top / s.row.to_u64() / stride.to_u64()).to_u32()) }
+        ui.div(style: "height:${total * s.row.to_u64()}px;overflow:hidden") { mut ui =>
+            ui.div(style: "transform:translateY(${from.to_u64() * s.row.to_u64()}px)") { mut ui => ui.each_in(w.list, from, count, f) }
+        }
+        ui.end()
+    }
+}

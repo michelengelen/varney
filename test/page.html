@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>varney test</title><div id="app"></div>
+<script type="module">
+import { mount } from '../varney/js/varney.js'
+window.log = []; window.stats = []
+const asked = new URLSearchParams(location.search), entry = asked.get('entry') ?? 'varney'
+const wasm = await WebAssembly.compileStreaming(fetch(`../dist/${asked.get('app')}.wasm`))
+window.start = container => mount(wasm, container, { entry, onMessage: (name, payload) => window.log.push(`${name}=${payload}`), onUpdate: s => window.stats.push(s) })
+window.app = await start(document.getElementById('app'))
+window.ready = true
+</script>

@@ -1,0 +1,48 @@
+namespace mistakes
+
+@derive(bind.Pack) struct More {}
+impl varney.Component for More {
+    fn name() -> str { "More" }
+    fn draw(_c: More, mut ui: varney.Ui) {
+        let on = ui.use_state(false)
+        if on.value { let _ = ui.use_state(1u64) }
+        ui.button("go") { mut ui => on.set(mut ui, true) }
+    }
+}
+@derive(bind.Pack) struct Fewer {}
+impl varney.Component for Fewer {
+    fn name() -> str { "Fewer" }
+    fn draw(_c: Fewer, mut ui: varney.Ui) {
+        let off = ui.use_state(false)
+        if !off.value { let _ = ui.use_state(1u64) }
+        ui.button("go") { mut ui => off.set(mut ui, true) }
+    }
+}
+@derive(bind.Pack) struct WritesWhileDrawing {}
+impl varney.Component for WritesWhileDrawing {
+    fn name() -> str { "WritesWhileDrawing" }
+    fn draw(_c: WritesWhileDrawing, mut ui: varney.Ui) { let n = ui.use_state(0u64); n.set(mut ui, 1) }
+}
+@derive(bind.Pack) struct Endless {}
+impl varney.Component for Endless {
+    fn name() -> str { "Endless" }
+    fn draw(_c: Endless, mut ui: varney.Ui) {
+        let n = ui.use_state(0u64)
+        ui.use_effect(n.value) { mut ui => n.set(mut ui, n.value + 1) }
+    }
+}
+@derive(bind.Pack) struct HookInside {}
+impl varney.Component for HookInside {
+    fn name() -> str { "HookInside" }
+    fn draw(_c: HookInside, mut ui: varney.Ui) { ui.div() { mut ui => let _ = ui.use_state(0u64) } }
+}
+
+test "conditional hooks, hooks inside elements, writes while drawing and endless effects trap" {
+    provide { std.test.TrapChild } {
+        std.r#test.expect_trap() { let r = varney.Root.new(More {}); let _ = r.click("go") }
+        std.r#test.expect_trap() { let r = varney.Root.new(Fewer {}); let _ = r.click("go") }
+        std.r#test.expect_trap() { let _ = varney.Root.new(WritesWhileDrawing {}) }
+        std.r#test.expect_trap() { let _ = varney.Root.new(Endless {}) }
+        std.r#test.expect_trap() { let _ = varney.Root.new(HookInside {}) }
+    }
+}

@@ -1,0 +1,809 @@
+namespace varney
+
+/// A list that knows what happens to it. Each item is stored on its own and knows which component
+/// shows it, and every change is written down as it is made. So changing one item runs one
+/// component, and swapping two moves two, however long the list is.
+///
+/// ```blood
+/// let todos = ui.use_list<Todo>([])
+/// ui.ul() { mut ui => ui.each(todos) { todo => TodoRow { todo } } }
+/// ```
+@derive(Copy, Eq, bind.Pack) pub struct List<T> { id: u32, gen: u32 }
+
+/// One item of a list, wherever it moves. Pass it to the component that shows it.
+@derive(Copy, Eq, bind.Pack) pub struct Item<T> { list: u32, index: u32, serial: u32 }
+
+@derive(Copy) struct Entry {
+    serial: u32
+    /// Packed value in `ListData.bytes`.
+    at: u32
+    len: u32
+    /// Where the value is that the page still shows; `NONE` if it is the same.
+    shown_at: u32 = NONE
+    shown_len: u32 = 0
+    reader: Reader = Reader { cell: NONE, epoch: 0 }
+    alive: bool = true
+}
+
+@derive(Copy) enum Change { Insert(u32, u32), Remove(u32, u32), Swap(u32, u32), Clear }
+
+struct ListData {
+    gen: u32 = 0
+    alive: bool = false
+    /// Entries in the order of the list.
+    order: Vec<u32> = []
+    entries: Vec<Entry> = []
+    free: Vec<u32> = []
+    bytes: Vec<u8> = []
+    /// Bytes nothing refers to any more.
+    waste: u64 = 0
+    /// Who reads single items besides their first reader, the length, or everything.
+    more: Vec<(u32, Reader)> = []
+    length_readers: Vec<Reader> = []
+    readers: Vec<Reader> = []
+    /// What happened since the page was last up to date, unless it is quicker to compare.
+    changes: Vec<Change> = []
+    compare: bool = false
+    written: bool = false
+    /// The length and order the page still shows; the order only if anyone reads it.
+    shown_len: u64 = 0
+    shown: Option<Vec<u32>> = .None
+    /// Entries to reuse and to reset once the page is up to date.
+    removed: Vec<u32> = []
+    edited: Vec<u32> = []
+    views: Vec<u32> = []
+}
+
+/// The components that show a list in one place.
+struct View {
+    alive: bool = false
+    list: u32 = NONE
+    owner: u32 = NONE
+    kind: u32 = 0
+    /// Slot in the owner when last asked.
+    at: u32 = 0
+    cells: Vec<u32> = []
+    /// Entries shown, in order.
+    entries: Vec<u32> = []
+    dirty: bool = false
+    /// The owner ran again, so the props of every item may be different.
+    check: bool = false
+    /// Shows the items from `from` on, at most `most` of them.
+    from: u32 = 0
+    most: u32 = NONE
+}
+
+// ── Making and reading ──────────────────────────────────────────────────────────────────────
+
+pub fn Ui.use_list<T: bind.Pack>(mut ui: Ui, init: Vec<T>) -> List<T> {
+    let h = ui.core.next_hook()
+    let b = ui.core.body_of(h.cell.to_u64())
+    let k = h.hook.to_u64()
+    if k == ui.core.bodies[b].hooks.len() {
+        let gen = ui.core.next()
+        let data = ListData { gen, alive: true }
+        for x in init { let _ = add_entry(mut ui.core, mut data, x) }
+        let id = if ui.core.free_lists.try_pop() is .Some(old) { ui.core.lists[old.to_u64()] = move data; old } else {
+            ui.core.lists.push(move data)
+            (ui.core.lists.len() - 1).to_u32()
+        }
+        ui.core.add_hook(h, Hook { made: id, is_list: true })
+    }
+    let id = ui.core.bodies[b].hooks[k].made
+    List { id, gen: ui.core.lists[id.to_u64()].gen }
+}
+
+/// Stores a value at the end of the order.
+priv fn add_entry<T: bind.Pack>(mut c: Core, mut l: ListData, x: T) -> u32 {
+    let at = l.bytes.len().to_u32()
+    x.pack(mut l.bytes.items)
+    let e = Entry { serial: c.next(), at, len: l.bytes.len().to_u32() - at }
+    let i = if l.free.try_pop() is .Some(old) { l.entries[old.to_u64()] = e; old } else {
+        l.entries.push(e)
+        (l.entries.len() - 1).to_u32()
+    }
+    l.order.push(i)
+    i
+}
+
+/// How many items there are. A component that reads it runs again when that number changes.
+pub fn List.len<T>(l: List<T>, mut ui: Ui) -> u64 {
+    let i = ui.core.list_at(l.id, l.gen)
+    if ui.core.drawing() {
+        let me = ui.core.me()
+        note_reader(mut ui.core.lists[i].length_readers, me)
+    }
+    if ui.core.looking_back() && ui.core.lists[i].written { return ui.core.lists[i].shown_len }
+    ui.core.lists[i].order.len()
+}
+
+/// All items. A component that reads them runs again whenever anything in the list changes, so
+/// for showing a list use [[Ui.each]] instead.
+pub fn List.get<T: bind.Pack>(l: List<T>, mut ui: Ui) -> Vec<T> {
+    let i = ui.core.list_at(l.id, l.gen)
+    if ui.core.drawing() {
+        let me = ui.core.me()
+        note_reader(mut ui.core.lists[i].readers, me)
+    }
+    let out: Vec<T> = Vec.with_capacity(ui.core.order_now(i).len())
+    for e in ui.core.order_now(i) { out.push(unpack<T>(ui.core.entry_bytes(i, e))) }
+    out
+}
+
+/// The item at a place. It stays the same item when the list changes.
+pub fn List.at<T>(l: List<T>, ui: Ui, place: u64) -> Option<Item<T>> {
+    let i = ui.core.list_at(l.id, l.gen)
+    if place >= ui.core.lists[i].order.len() { return .None }
+    let index = ui.core.lists[i].order[place]
+    .Some(Item { list: l.id, index, serial: ui.core.lists[i].entries[index.to_u64()].serial })
+}
+
+/// The value of an item. A component that reads it runs again when this item changes.
+pub fn Item.get<T: bind.Pack>(item: Item<T>, mut ui: Ui) -> T {
+    let i = item.list.to_u64()
+    let k = item.index.to_u64()
+    // The item was removed, and the page has moved on.
+    assert k < ui.core.lists[i].entries.len() && ui.core.lists[i].entries[k].serial == item.serial
+    if ui.core.drawing() {
+        let me = ui.core.me()
+        let first = ui.core.lists[i].entries[k].reader
+        if first.cell == me.cell || first.cell == NONE || !ui.core.current(first.cell, first.epoch) {
+            ui.core.lists[i].entries[k].reader = me
+        } else {
+            ui.core.add_more(i, item.index, me)
+        }
+    }
+    unpack<T>(ui.core.entry_bytes(i, item.index))
+}
+
+fn Core.list_at(c: Core, id: u32, gen: u32) -> u64 {
+    // The component that made the list has left the page.
+    assert c.lists[id.to_u64()].alive && c.lists[id.to_u64()].gen == gen
+    id.to_u64()
+}
+
+/// The order, or while replaying the one the component was drawn with.
+fn Core.order_now(c: Core, i: u64) -> [u32] {
+    if c.looking_back() && c.lists[i].shown is .Some(old) { return old.view_of() }
+    c.lists[i].order.view_of()
+}
+
+fn Core.entry_bytes(c: Core, i: u64, entry: u32) -> [u8] {
+    let e = c.lists[i].entries[entry.to_u64()]
+    if c.looking_back() && e.shown_at != NONE {
+        return part(c.lists[i].bytes, e.shown_at, e.shown_len)
+    }
+    part(c.lists[i].bytes, e.at, e.len)
+}
+
+priv fn note_reader(mut list: Vec<Reader>, me: Reader) {
+    for r in mut list { if r.cell == me.cell { r = me; return } }
+    list.push(me)
+}
+
+fn Core.add_more(mut c: Core, i: u64, entry: u32, me: Reader) {
+    let n = c.lists[i].more.len()
+    if n >= 32 && n.popcount() == 1 {
+        let all = std.mem.take(mut c.lists[i].more)
+        c.lists[i].more = [m for m in all if c.current(m.1.cell, m.1.epoch)]
+    }
+    c.lists[i].more.push((entry, me))
+}
+
+// ── Changing ────────────────────────────────────────────────────────────────────────────────
+
+/// Adds an item at the end.
+pub fn List.push<T: bind.Pack>(l: List<T>, mut ui: Ui, x: T) {
+    let i = ui.core.start_change(l.id, l.gen)
+    let data = std.mem.replace(mut ui.core.lists[i], ListData {})
+    let _ = add_entry(mut ui.core, mut data, x)
+    let place = data.order.len().to_u32() - 1
+    ui.core.lists[i] = move data
+    ui.core.note_change(i, .Insert(place, 1))
+}
+
+/// Adds items at the end.
+pub fn List.append<T: bind.Pack>(l: List<T>, mut ui: Ui, xs: Vec<T>) {
+    if xs.len() == 0 { return }
+    let i = ui.core.start_change(l.id, l.gen)
+    let data = std.mem.replace(mut ui.core.lists[i], ListData {})
+    let from = data.order.len()
+    data.entries.reserve(xs.len())
+    data.order.reserve(xs.len())
+    for x in xs { let _ = add_entry(mut ui.core, mut data, x) }
+    ui.core.lists[i] = move data
+    ui.core.note_change(i, .Insert(from.to_u32(), xs.len().to_u32()))
+}
+
+/// Adds an item before the one at `place`.
+pub fn List.insert<T: bind.Pack>(l: List<T>, mut ui: Ui, place: u64, x: T) {
+    let i = ui.core.start_change(l.id, l.gen)
+    let data = std.mem.replace(mut ui.core.lists[i], ListData {})
+    let index = add_entry(mut ui.core, mut data, x)
+    let to = std.num.min(place, data.order.len() - 1)
+    let k = data.order.len() - 1
+    while k > to { data.order[k] = data.order[k - 1]; k -= 1 }
+    data.order[to] = index
+    ui.core.lists[i] = move data
+    ui.core.note_change(i, .Insert(to.to_u32(), 1))
+}
+
+/// Replaces everything with new items.
+pub fn List.set<T: bind.Pack>(l: List<T>, mut ui: Ui, xs: Vec<T>) {
+    l.clear(mut ui)
+    l.append(mut ui, xs)
+}
+
+pub fn List.clear<T>(l: List<T>, mut ui: Ui) {
+    let i = ui.core.start_change(l.id, l.gen)
+    if ui.core.lists[i].order.len() == 0 { return }
+    let order = std.mem.take(mut ui.core.lists[i].order)
+    for e in order { ui.core.lists[i].entries[e.to_u64()].alive = false }
+    if ui.core.lists[i].removed.len() == 0 { ui.core.lists[i].removed = move order } else { ui.core.lists[i].removed.append_copy(order) }
+    ui.core.note_change(i, .Clear)
+}
+
+/// Removes the item at `place`.
+pub fn List.remove<T>(l: List<T>, mut ui: Ui, place: u64) {
+    let i = ui.core.start_change(l.id, l.gen)
+    if place >= ui.core.lists[i].order.len() { return }
+    ui.core.remove_entry(i, place)
+}
+
+/// Removes this item from its list.
+pub fn Item.remove<T>(item: Item<T>, mut ui: Ui) {
+    let i = item.list.to_u64()
+    if !ui.core.has_item(i, item.index, item.serial) { return }
+    let gen = ui.core.lists[i].gen
+    let _ = ui.core.start_change(item.list, gen)
+    for place in 0..ui.core.lists[i].order.len() {
+        if ui.core.lists[i].order[place] == item.index { ui.core.remove_entry(i, place); return }
+    }
+}
+
+/// Keeps only the items `f` says yes to.
+pub fn List.retain<T: bind.Pack>(l: List<T>, mut ui: Ui, f: (T) -> bool) {
+    let i = ui.core.start_change(l.id, l.gen)
+    let stay: Vec<u32> = []
+    let gone: Vec<u32> = []
+    for e in ui.core.lists[i].order {
+        if f(unpack<T>(ui.core.entry_bytes(i, e))) { stay.push(e) } else { gone.push(e) }
+    }
+    if gone.len() == 0 { return }
+    if gone.len() < 16 {
+        // Few enough to say one by one.
+        let place: u64 = 0
+        while place < ui.core.lists[i].order.len() {
+            if gone.contains(ui.core.lists[i].order[place]) { ui.core.remove_entry(i, place) } else { place += 1 }
+        }
+        return
+    }
+    for e in gone { ui.core.lists[i].entries[e.to_u64()].alive = false }
+    ui.core.lists[i].removed.append_copy(gone)
+    ui.core.lists[i].order = move stay
+    ui.core.lists[i].compare = true
+    ui.core.wake_list(i, true)
+    ui.core.mark_views(i)
+}
+
+/// Swaps two items.
+pub fn List.swap<T>(l: List<T>, mut ui: Ui, a: u64, b: u64) {
+    let i = ui.core.start_change(l.id, l.gen)
+    let n = ui.core.lists[i].order.len()
+    if a == b || a >= n || b >= n { return }
+    ui.core.lists[i].order.swap(a, b)
+    ui.core.note_change(i, .Swap(std.num.min(a, b).to_u32(), std.num.max(a, b).to_u32()))
+}
+
+pub fn List.reverse<T>(l: List<T>, mut ui: Ui) {
+    let i = ui.core.start_change(l.id, l.gen)
+    ui.core.lists[i].order.reverse()
+    ui.core.note_order(i)
+}
+
+/// Sorts by `f`, which compares two items.
+pub fn List.sort_by<T: bind.Pack>(l: List<T>, mut ui: Ui, f: (T, T) -> std.Ordering) {
+    let i = ui.core.start_change(l.id, l.gen)
+    let all: Vec<(T, u32)> = Vec.with_capacity(ui.core.lists[i].order.len())
+    for e in ui.core.lists[i].order { all.push((unpack<T>(ui.core.entry_bytes(i, e)), e)) }
+    all.sort_by { a, b => f(a.0, b.0) }
+    for k in 0..all.len() { ui.core.lists[i].order[k] = all[k].1 }
+    ui.core.note_order(i)
+}
+
+/// Changes the item at `place`.
+pub fn List.update<T: bind.Pack>(l: List<T>, mut ui: Ui, place: u64, f: (mut T) -> ()) {
+    let i = ui.core.start_change(l.id, l.gen)
+    if place >= ui.core.lists[i].order.len() { return }
+    let e = ui.core.lists[i].order[place]
+    let value = unpack<T>(ui.core.entry_bytes(i, e))
+    f(mut value)
+    ui.core.write_entry(i, e, value)
+}
+
+/// Changes this item in place: `todo.update(mut ui) { mut t => t.done = true }`.
+pub fn Item.update<T: bind.Pack>(item: Item<T>, mut ui: Ui, f: (mut T) -> ()) {
+    let i = item.list.to_u64()
+    if !ui.core.has_item(i, item.index, item.serial) { return }
+    let gen = ui.core.lists[i].gen
+    let _ = ui.core.start_change(item.list, gen)
+    let value = unpack<T>(ui.core.entry_bytes(i, item.index))
+    f(mut value)
+    ui.core.write_entry(i, item.index, value)
+}
+
+fn Core.has_item(c: Core, i: u64, index: u32, serial: u32) -> bool {
+    let k = index.to_u64()
+    i < c.lists.len() && k < c.lists[i].entries.len() && c.lists[i].entries[k].serial == serial && c.lists[i].entries[k].alive
+}
+
+fn Core.start_change(mut c: Core, id: u32, gen: u32) -> u64 {
+    // Writing while drawing would loop: do it in a handler or an effect.
+    assert c.run.phase == .Handler
+    let i = c.list_at(id, gen)
+    if !c.lists[i].written {
+        c.lists[i].written = true
+        c.written_lists.push(id)
+        c.lists[i].shown_len = c.lists[i].order.len()
+        if c.lists[i].readers.len() > 0 { c.lists[i].shown = .Some(c.lists[i].order.clone()) }
+    }
+    i
+}
+
+fn Core.remove_entry(mut c: Core, i: u64, place: u64) {
+    let e = c.lists[i].order[place]
+    cut(mut c.lists[i].order, place, place + 1)
+    c.lists[i].entries[e.to_u64()].alive = false
+    // Its value stays readable until the page is up to date.
+    c.lists[i].removed.push(e)
+    c.note_change(i, .Remove(place.to_u32(), 1))
+}
+
+fn Core.write_entry<T: bind.Pack>(mut c: Core, i: u64, entry: u32, value: T) {
+    let k = entry.to_u64()
+    let e = c.lists[i].entries[k]
+    let at = c.lists[i].bytes.len().to_u32()
+    value.pack(mut c.lists[i].bytes.items)
+    let len = c.lists[i].bytes.len().to_u32() - at
+    if len == e.len && c.lists[i].bytes.view_of()[at.to_u64()..(at + len).to_u64()] == c.lists[i].bytes.view_of()[e.at.to_u64()..(e.at + len).to_u64()] {
+        c.lists[i].bytes.truncate(at.to_u64())
+        return
+    }
+    if e.shown_at == NONE {
+        c.lists[i].edited.push(entry)
+        c.lists[i].entries[k].shown_at = e.at
+        c.lists[i].entries[k].shown_len = e.len
+    }
+    c.lists[i].entries[k].at = at
+    c.lists[i].entries[k].len = len
+    c.lists[i].waste += e.len.to_u64()
+    if e.reader.cell != NONE && c.current(e.reader.cell, e.reader.epoch) { c.mark(e.reader.cell) }
+    if c.lists[i].more.len() > 0 {
+        let more = std.mem.take(mut c.lists[i].more)
+        for m in more { if m.0 == entry && c.current(m.1.cell, m.1.epoch) { c.mark(m.1.cell) } }
+        c.lists[i].more = [m for m in more if c.current(m.1.cell, m.1.epoch)]
+    }
+    c.wake_list(i, false)
+}
+
+fn Core.wake_list(mut c: Core, i: u64, length: bool) {
+    if c.lists[i].readers.len() > 0 {
+        let readers = std.mem.take(mut c.lists[i].readers)
+        c.wake(readers)
+    }
+    if length && c.lists[i].length_readers.len() > 0 {
+        let readers = std.mem.take(mut c.lists[i].length_readers)
+        c.wake(readers)
+    }
+}
+
+/// Writes a change down, or decides that comparing will be quicker or safer.
+fn Core.note_change(mut c: Core, i: u64, change: Change) {
+    let n = c.lists[i].changes.len()
+    let last: Option<Change> = if n > 0 { .Some(c.lists[i].changes[n - 1]) } else { .None }
+    match change {
+        .Clear => { c.lists[i].changes.clear(); c.lists[i].compare = false; c.lists[i].changes.push(.Clear) }
+        .Insert(at, count) => {
+            if last is .Some(.Insert(from, had)) {
+                // Another one at the end of the last run joins it. Elsewhere, places would shift.
+                if from + had == at { c.lists[i].changes[n - 1] = .Insert(from, had + count) } else { c.lists[i].compare = true }
+            } else {
+                c.lists[i].changes.push(change)
+            }
+        }
+        .Remove(at, count) => {
+            if last is .Some(.Insert(_, _)) || n > 64 { c.lists[i].compare = true } else if last is .Some(.Remove(from, had)) {
+                if from == at { c.lists[i].changes[n - 1] = .Remove(from, had + count) } else { c.lists[i].changes.push(change) }
+            } else {
+                c.lists[i].changes.push(change)
+            }
+        }
+        .Swap(_, _) => { if last is .Some(.Insert(_, _)) || n > 64 { c.lists[i].compare = true } else { c.lists[i].changes.push(change) } }
+    }
+    let length = match change { .Swap(_, _) => false, _ => true }
+    c.wake_list(i, length)
+    c.mark_views(i)
+}
+
+fn Core.note_order(mut c: Core, i: u64) {
+    c.lists[i].compare = true
+    c.wake_list(i, false)
+    c.mark_views(i)
+}
+
+fn Core.mark_views(mut c: Core, i: u64) {
+    for k in 0..c.lists[i].views.len() {
+        let v = c.lists[i].views[k]
+        c.mark_view(v)
+    }
+}
+
+fn Core.mark_view(mut c: Core, v: u32) {
+    if c.views[v.to_u64()].dirty || !c.views[v.to_u64()].alive { return }
+    c.views[v.to_u64()].dirty = true
+    c.queue.add(c.cells[c.views[v.to_u64()].owner.to_u64()].depth.to_u64() * 2 + 1, v)
+}
+
+/// The page is up to date with this list.
+fn ListData.settle(mut l: ListData) {
+    if !l.alive { return }
+    l.written = false
+    l.changes.clear()
+    l.compare = false
+    l.shown = .None
+    for e in l.edited { l.entries[e.to_u64()].shown_at = NONE }
+    l.edited.clear()
+    if l.removed.len() > 0 {
+        for e in l.removed {
+            l.waste += l.entries[e.to_u64()].len.to_u64()
+            l.entries[e.to_u64()].serial = 0
+        }
+        if l.free.len() == 0 { std.mem.swap(mut l.free, mut l.removed) } else { l.free.append_copy(l.removed); l.removed.clear() }
+    }
+    if l.order.len() == 0 {
+        l.entries.clear()
+        l.free.clear()
+        l.bytes.clear()
+        l.waste = 0
+        l.more.clear()
+        return
+    }
+    if l.waste < 65536 || l.waste * 3 < l.bytes.len() * 2 { return }
+    let bytes: Vec<u8> = Vec.with_capacity((l.bytes.len() - l.waste) * 2)
+    for e in l.order {
+        let old = l.entries[e.to_u64()]
+        l.entries[e.to_u64()].at = bytes.len().to_u32()
+        bytes.push_bytes(part(l.bytes, old.at, old.len))
+    }
+    l.bytes = move bytes
+    l.waste = 0
+}
+
+// ── Showing ─────────────────────────────────────────────────────────────────────────────────
+
+/// Shows a list: one component per item, made by `f`. When the list changes, only new items go
+/// through `f`; the others stay as they are or move.
+pub fn Ui.each<T: bind.Pack, C: Component + bind.Pack>(mut ui: Ui, list: List<T>, f: (Item<T>) -> C) {
+    ui.each_in(list, 0, NONE, f)
+}
+
+/// Shows part of a list: at most `count` items from the one at `from` on. When that range moves,
+/// items in both the old and the new one stay as they are. See also [[Ui.use_window]].
+pub fn Ui.each_in<T: bind.Pack, C: Component + bind.Pack>(mut ui: Ui, list: List<T>, from: u32, count: u32, f: (Item<T>) -> C) {
+    let kind = ui.components.find<C>()
+    if ui.core.run.phase != .Replay {
+        assert ui.core.drawing()
+        let _ = ui.core.list_at(list.id, list.gen)
+        if ui.core.run.phase == .Guess { ui.core.bail() }
+        let at = ui.core.text.len()
+        for x in [from, count] { for k in 0..4u32 { ui.core.text.push((x >> (k * 8) & 0xff).to_u8()) } }
+        ui.core.push(.Each, kind, (list.id.to_u64() << 32) | list.gen.to_u64(), at)
+        return
+    }
+    let here = ui.core.run.at
+    ui.core.run.at += 1
+    if here != ui.core.run.target { return }
+    ui.core.run.target = NONE
+    // Asked to fill in. The closure sees what it saw when the component was drawn.
+    let run = ui.core.run
+    let v = ui.core.slot(run.cell.to_u64(), here).dom
+    let l = list.id.to_u64()
+    if run.job == .Insert { ui.core.make_room(v.to_u64(), run.job_count.to_u64()) }
+    for k in run.job_from..run.job_from + run.job_count {
+        let index = ui.core.lists[l].order[k.to_u64()]
+        let c = f(Item { list: list.id, index, serial: ui.core.lists[l].entries[index.to_u64()].serial })
+        let at = ui.core.heap.len()
+        c.pack(mut ui.core.heap.items)
+        let place = k - ui.core.views[v.to_u64()].from
+        if run.job == .Check {
+            ui.core.check_item(v, place.to_u64(), at)
+        } else {
+            let size = ui.core.heap.len() - at
+            let cell = ui.core.new_cell(kind, run.cell, v, place, false, at.to_u32(), size.to_u32())
+            ui.core.start_draw(cell)
+            c.draw(mut ui)
+            created(mut ui, cell)
+            ui.core.views[v.to_u64()].cells.push(cell)
+        }
+    }
+    ui.core.run = run
+}
+
+/// Room for `count` new items at once, so memory is not moved over and over while they are drawn.
+fn Core.make_room(mut c: Core, v: u64, count: u64) {
+    if count < 16 { return }
+    c.cells.reserve(count - std.num.min(count, c.free.len()))
+    c.vals.reserve(count * 3)
+    c.heap.reserve(count * 32)
+    c.views[v].cells.reserve(count)
+    c.owner.reserve(count - std.num.min(count, c.free_dom.len()))
+}
+
+/// Compares new props, at the end of the heap, with the ones an item has.
+fn Core.check_item(mut c: Core, v: u32, place: u64, from: u64) {
+    let i = c.views[v.to_u64()].cells[place]
+    let cell = c.cells[i.to_u64()]
+    let new = c.heap.view_of()[from..c.heap.len()]
+    if new == c.heap.view_of()[cell.props.to_u64()..(cell.props + cell.props_len).to_u64()] { c.heap.truncate(from); return }
+    c.cells[i.to_u64()].props = from.to_u32()
+    c.cells[i.to_u64()].props_len = (c.heap.len() - from).to_u32()
+    c.mark(i)
+}
+
+/// Makes the view for an `Each` slot and draws all items into the place that is being filled.
+priv fn create_view(mut ui: Ui, cell: u32, n: u32) {
+    let s = ui.core.slot(cell.to_u64(), n)
+    let list = (s.key >> 32).to_u32()
+    let (from, most) = ui.core.range_of(cell.to_u64(), n)
+    let view = View { alive: true, list, owner: cell, kind: s.name, at: n, from, most }
+    let v = if ui.core.free_views.try_pop() is .Some(old) { ui.core.views[old.to_u64()] = move view; old } else {
+        ui.core.views.push(move view)
+        (ui.core.views.len() - 1).to_u32()
+    }
+    let b = ui.core.body_of(cell.to_u64())
+    ui.core.bodies[b].slots[n.to_u64()].dom = v
+    ui.core.lists[list.to_u64()].views.push(v)
+    let (start, end) = ui.core.shown_part(v)
+    if end > start { replay(mut ui, cell, n, NONE, .Insert, start, end - start) }
+    ui.core.note_entries(v)
+}
+
+/// The range an `Each` slot asks for.
+fn Core.range_of(c: Core, i: u64, n: u32) -> (u32, u32) {
+    let bytes = c.slot_bytes(i, n)
+    (std.bytes.load_u32_le(bytes, 0), std.bytes.load_u32_le(bytes, 4))
+}
+
+/// The part of the list a view shows now, as places in the list.
+fn Core.shown_part(mut c: Core, v: u32) -> (u32, u32) {
+    let k = v.to_u64()
+    let n = c.lists[c.views[k].list.to_u64()].order.len().to_u32()
+    if c.views[k].most == NONE { return (0, n) }
+    let from = std.num.min(c.views[k].from, n)
+    c.views[k].from = from
+    (from, from + std.num.min(c.views[k].most, n - from))
+}
+
+fn Core.note_entries(mut c: Core, v: u32) {
+    let (start, end) = c.shown_part(v)
+    let k = v.to_u64()
+    let l = c.views[k].list.to_u64()
+    c.views[k].entries.clear()
+    for n in start..end { let e = c.lists[l].order[n.to_u64()]; c.views[k].entries.push(e) }
+}
+
+/// Brings one view up to date with its list.
+priv fn update_view(mut ui: Ui, v: u32) {
+    let k = v.to_u64()
+    ui.core.views[k].dirty = false
+    let l = ui.core.views[k].list.to_u64()
+    if ui.core.views[k].most != NONE || ui.core.lists[l].compare {
+        compare_view(mut ui, v)
+    } else {
+        for c in 0..ui.core.lists[l].changes.len() {
+            match ui.core.lists[l].changes[c] {
+                .Clear => remove_items(mut ui, v, 0, ui.core.views[k].cells.len())
+                .Remove(at, count) => remove_items(mut ui, v, at.to_u64(), count.to_u64())
+                .Swap(a, b) => ui.core.swap_items(v, a.to_u64(), b.to_u64())
+                .Insert(at, count) => insert_items(mut ui, v, at, count)
+            }
+        }
+    }
+    if ui.core.views[k].check {
+        ui.core.views[k].check = false
+        let owner = ui.core.views[k].owner
+        let at = ui.core.view_slot(v)
+        let count = ui.core.views[k].cells.len().to_u32()
+        if count > 0 { replay(mut ui, owner, at, NONE, .Check, ui.core.views[k].from, count) }
+    }
+}
+
+/// Draws the items `at..at + count` of the list and puts them there.
+priv fn insert_items(mut ui: Ui, v: u32, at: u32, count: u32) {
+    let k = v.to_u64()
+    let l = ui.core.views[k].list.to_u64()
+    let host = ui.core.view_host(v)
+    let anchor = ui.core.view_anchor(v, at.to_u64())
+    let rest = if at.to_u64() < ui.core.views[k].cells.len() { cut_tail(mut ui.core.views[k].cells, at.to_u64()) } else { [] }
+    ui.core.out.quiet(OP_INTO)
+    ui.core.out.w(host)
+    ui.core.out.w(anchor)
+    let owner = ui.core.views[k].owner
+    let slot = ui.core.view_slot(v)
+    replay(mut ui, owner, slot, NONE, .Insert, at, count)
+    ui.core.out.quiet(OP_DONE)
+    if rest.len() > 0 { ui.core.views[k].cells.append_copy(rest) }
+    if at.to_u64() == ui.core.views[k].entries.len() {
+        for x in at..at + count { let e = ui.core.lists[l].order[x.to_u64()]; ui.core.views[k].entries.push(e) }
+    } else {
+        ui.core.note_entries(v)
+    }
+}
+
+priv fn remove_items(mut ui: Ui, v: u32, at: u64, count: u64) {
+    let k = v.to_u64()
+    if count == 0 { return }
+    let all = count == ui.core.views[k].cells.len() && ui.core.view_alone(v)
+    if all {
+        let host = ui.core.view_host(v)
+        ui.core.out.op(OP_CLEAR)
+        ui.core.out.w(host)
+    }
+    for x in at..at + count {
+        let cell = ui.core.views[k].cells[x]
+        if !all { ui.core.remove_cell(cell) }
+        dispose_cell(mut ui, cell)
+    }
+    if at == 0 && count == ui.core.views[k].cells.len() {
+        ui.core.views[k].cells.clear()
+        ui.core.views[k].entries.clear()
+    } else {
+        cut(mut ui.core.views[k].cells, at, at + count)
+        cut(mut ui.core.views[k].entries, at, at + count)
+    }
+}
+
+fn Core.swap_items(mut c: Core, v: u32, a: u64, b: u64) {
+    let k = v.to_u64()
+    let host = c.view_host(v)
+    let x = c.views[k].cells[a]
+    let y = c.views[k].cells[b]
+    let after_a = c.view_anchor(v, a + 1)
+    let after_b = c.view_anchor(v, b + 1)
+    c.move_cell(x, host, after_b)
+    // Unless they were neighbors, in which case one move did it.
+    if after_a != c.first_dom_cell(y) { c.move_cell(y, host, after_a) }
+    c.views[k].cells.swap(a, b)
+    c.views[k].entries.swap(a, b)
+}
+
+/// Turns the order on the page into the order of the list, whatever happened in between.
+priv fn compare_view(mut ui: Ui, v: u32) {
+    let k = v.to_u64()
+    let l = ui.core.views[k].list.to_u64()
+    let (start, end) = if ui.core.views[k].most == NONE { ui.core.shown_part(v) } else {
+        // The owner may have asked for another part.
+        let slot = ui.core.view_slot(v)
+        let (from, most) = ui.core.range_of(ui.core.views[k].owner.to_u64(), slot)
+        ui.core.views[k].from = from
+        ui.core.views[k].most = most
+        ui.core.shown_part(v)
+    }
+    let count = (end - start).to_u64()
+    if count == ui.core.views[k].entries.len() && ui.core.lists[l].order.view_of()[start.to_u64()..end.to_u64()] == ui.core.views[k].entries.view_of() { return }
+    if count == 0 { let all = ui.core.views[k].cells.len(); remove_items(mut ui, v, 0, all); return }
+    // Found while the view is still whole, since finding them can mean counting its nodes.
+    let host = ui.core.view_host(v)
+    let tail = ui.core.next_after_view(v)
+    let slot = ui.core.view_slot(v)
+    let owner = ui.core.views[k].owner
+    let old = std.mem.take(mut ui.core.views[k].entries)
+    let cells = std.mem.take(mut ui.core.views[k].cells)
+    // Where each entry goes, in a table that is empty again afterwards. An entry can have been
+    // removed and used again, but not before the page was up to date.
+    let place = std.mem.take(mut ui.core.places)
+    while place.len() < ui.core.lists[l].entries.len() { place.push(NONE) }
+    for n in 0..count { place[ui.core.lists[l].order[start.to_u64() + n].to_u64()] = n.to_u32() }
+    let stay_cells: Vec<u32> = []
+    let from: Vec<u32> = Vec.filled(count, NONE)
+    for n in 0..old.len() {
+        let to = if old[n].to_u64() < place.len() { place[old[n].to_u64()] } else { NONE }
+        if to == NONE { ui.core.remove_cell(cells[n]); dispose_cell(mut ui, cells[n]) } else {
+            from[to.to_u64()] = stay_cells.len().to_u32()
+            stay_cells.push(cells[n])
+        }
+    }
+    for n in 0..count { place[ui.core.lists[l].order[start.to_u64() + n].to_u64()] = NONE }
+    ui.core.places = move place
+    // While items are drawn, `cells` collects the new ones; the rest are put back after.
+    let stays = longest_rising(from, count)
+    let done: Vec<u32> = Vec.filled(count, NONE)
+    let anchor = tail
+    let at = count
+    while at > 0 {
+        at -= 1
+        if from[at] == NONE {
+            let last = at + 1
+            while at > 0 && from[at - 1] == NONE { at -= 1 }
+            ui.core.out.quiet(OP_INTO)
+            ui.core.out.w(host)
+            ui.core.out.w(anchor)
+            replay(mut ui, owner, slot, NONE, .Insert, start + at.to_u32(), (last - at).to_u32())
+            ui.core.out.quiet(OP_DONE)
+            let new = std.mem.take(mut ui.core.views[k].cells)
+            for x in 0..new.len() { done[at + x] = new[x] }
+            let x = new.len()
+            while x > 0 { x -= 1; let id = ui.core.first_dom_cell(new[x]); if id != 0 { anchor = id } }
+        } else {
+            let cell = stay_cells[from[at].to_u64()]
+            done[at] = cell
+            if !stays[at] { ui.core.move_cell(cell, host, anchor) }
+            let id = ui.core.first_dom_cell(cell)
+            if id != 0 { anchor = id }
+        }
+    }
+    ui.core.views[k].cells = move done
+    ui.core.note_entries(v)
+}
+
+// ── Where a view is ─────────────────────────────────────────────────────────────────────────
+
+/// The view's slot in its owner, usually where it was last time.
+fn Core.view_slot(mut c: Core, v: u32) -> u32 {
+    let k = v.to_u64()
+    let owner = c.views[k].owner.to_u64()
+    let hint = c.views[k].at
+    let count = c.slot_count(owner)
+    if hint < count { let s = c.slot(owner, hint); if s.kind == .Each && s.dom == v { return hint } }
+    for n in 0..count {
+        let s = c.slot(owner, n)
+        if s.kind == .Each && s.dom == v { c.views[k].at = n; return n }
+    }
+    assert false
+    0
+}
+
+/// Id of the element the items are in.
+fn Core.view_host(mut c: Core, v: u32) -> u32 {
+    let owner = c.views[v.to_u64()].owner
+    let n = c.view_slot(v)
+    let element = c.slot(owner.to_u64(), n).parent
+    if element == NONE { c.host_of(owner) } else { c.known(owner, element) }
+}
+
+/// First DOM node after the items in the same element, or 0.
+fn Core.next_after_view(mut c: Core, v: u32) -> u32 {
+    let owner = c.views[v.to_u64()].owner
+    let n = c.view_slot(v)
+    c.next_after_slot(owner, n)
+}
+
+/// First DOM node of the items from `place` on, or what comes after them.
+fn Core.view_anchor(mut c: Core, v: u32, place: u64) -> u32 {
+    for x in place..c.views[v.to_u64()].cells.len() {
+        let id = c.first_dom_cell(c.views[v.to_u64()].cells[x])
+        if id != 0 { return id }
+    }
+    c.next_after_view(v)
+}
+
+/// Whether the items are all there is in their element.
+fn Core.view_alone(mut c: Core, v: u32) -> bool {
+    let owner = c.views[v.to_u64()].owner.to_u64()
+    let n = c.view_slot(v)
+    let element = c.slot(owner, n).parent
+    if element == NONE { return false }
+    c.after_head(owner, element + 1) == n && element + c.slot(owner, element).size == n + 1
+}
+
+priv fn cut(mut xs: Vec<u32>, from: u64, end: u64) {
+    for k in end..xs.len() { xs[from + k - end] = xs[k] }
+    xs.truncate(xs.len() - (end - from))
+}
+
+/// Takes off everything from `from` on.
+priv fn cut_tail(mut xs: Vec<u32>, from: u64) -> Vec<u32> {
+    let rest: Vec<u32> = [xs[k] for k in from..xs.len()]
+    xs.truncate(from)
+    rest
+}

@@ -1,0 +1,131 @@
+namespace varney
+
+/// The whole browser interface behind one export, which has to live in the app's own package:
+///
+/// ```blood
+/// @export("varney")
+/// pub fn export(root: u64, op: u32, mut data: [u8]) -> u64 {
+///     varney.serve(root, op, mut data, App {}) { mut c => c.add<Row>(); c.add<Clock>() }
+/// }
+/// ```
+///
+/// List every component type that `App` or the ones in it put on the page. `js/varney.js` is the
+/// other side. Ops: 0 opens a root and returns its handle; 1 runs the handlers for an event; 2
+/// delivers a message; 3 just updates the page; 4 copies the edits again; 5 returns component runs
+/// and DOM edits. 1 to 4 return the size of the edits' texts in the low 30 bits, the size of their
+/// words in the next 30, then for 1 what the handlers said. The edits are in `data` if they fit;
+/// if not, 4 gets them.
+pub fn serve<A: Component + bind.Pack>(root: u64, op: u32, mut data: [u8], app: A, list: (mut Components) -> ()) -> u64 {
+    let components = Components { kinds: [] }
+    components.add<A>()
+    list(mut components)
+    let count = components.kinds.len()
+    if op == 0 {
+        let ui = Ui { components: move components, core: new_core() }
+        mount(mut ui, pack(app))
+        flush(mut ui)
+        // A component is missing from the list.
+        assert ui.components.kinds.len() == count
+        let Ui { core, .. } = move ui
+        return std.hot.try_box_new_shared_with_key<Core>(move core, CORE) catch { _ => 0 }
+    }
+    // By way of a ticket, so that the app's memory is moved out and not copied.
+    let .Claimed(ticket) = std.hot.try_box_ticket<Core>(root, CORE) else { return 0 }
+    let (lease, core) = std.hot.box_open<Core>(move ticket)
+    let ui = Ui { components: move components, core: move core }
+    let answer = answer(mut ui, op, mut data)
+    assert ui.components.kinds.len() == count
+    let Ui { core, .. } = move ui
+    std.hot.box_restore<Core>(move lease, move core)
+    answer
+}
+
+/// Blood checks the type of a box by hash. As a constant it is worked out while compiling.
+const CORE: std.hot.BoxKey<Core> = std.hot.box_key<Core>()
+
+priv fn answer(mut ui: Ui, op: u32, mut data: [u8]) -> u64 {
+    if op == 5 { return (ui.core.draws << 32) | (ui.core.out.edits & 0xffff_ffff) }
+    let said: u64 = 0
+    if op == 1 { said = browser_event(mut ui, data) }
+    if op == 2 {
+        let at: u64 = 0
+        let name = read_text(data, mut at)
+        let payload = read_text(data, mut at)
+        run_message(mut ui, name, payload)
+    }
+    if op < 4 { flush(mut ui) }
+    let words = ui.core.out.words.len()
+    let chars = ui.core.out.chars.len()
+    if words + chars <= data.len() {
+        let _ = std.slice.copy_bytes(mut data[0..words], ui.core.out.words.view_of())
+        let _ = std.slice.copy_bytes(mut data[words..words + chars], ui.core.out.chars.view_of())
+        ui.core.out.clear()
+    }
+    chars | (words << 30) | (said << 60)
+}
+
+/// The page as HTML, for a second export called `varney_html` next to `varney`. An app that has it
+/// can be asked with `app.html()`. Returns the size, and fills `data` if it fits.
+pub fn serve_html(root: u64, mut data: [u8]) -> u64 {
+    let .Claimed(ticket) = std.hot.try_box_ticket<Core>(root, CORE) else { return 0 }
+    let (lease, core) = std.hot.box_open<Core>(move ticket)
+    let html = ""
+    push_cell(core, 0, mut html)
+    if html.len() <= data.len() { let _ = std.slice.copy_bytes(mut data, html) }
+    std.hot.box_restore<Core>(move lease, move core)
+    html.len()
+}
+
+/// Id of the nearest node with one, steps from there, flags, number of the event's name, how
+/// far the element is scrolled, then value and key.
+priv fn browser_event(mut ui: Ui, data: [u8]) -> u64 {
+    let at: u64 = 0
+    let id = read_u32(data, mut at)
+    let steps = read_u32(data, mut at)
+    if id.to_u64() >= ui.core.owner.len() || ui.core.owner[id.to_u64()] == NONE { return 0 }
+    let cell = ui.core.owner[id.to_u64()]
+    let i = cell.to_u64()
+    let n: u32 = 0
+    while is_part(ui.core.slot(i, n)) || ui.core.slot(i, n).dom != id { n += 1 }
+    for _i in 0..steps {
+        let index = read_u32(data, mut at)
+        let k = ui.core.after_head(i, n + 1)
+        loop {
+            let s = ui.core.slot(i, k)
+            let count = ui.core.dom_count_slot(s)
+            if index < count { break () }
+            index -= count
+            k += s.size
+            continue()
+        }
+        n = k
+    }
+    let flags = read_u32(data, mut at)
+    let name = read_u32(data, mut at)
+    let top = read_u32(data, mut at).to_u64()
+    let value = read_text(data, mut at)
+    let key = read_text(data, mut at)
+    let e = Event {
+        value, key, top
+        checked: flags & 1 != 0
+        shift: flags & 2 != 0
+        ctrl: flags & 4 != 0
+        alt: flags & 8 != 0
+        meta: flags & 16 != 0
+    }
+    run_handlers(mut ui, cell, n, name, move e, flags & 32 != 0).to_u64()
+}
+
+priv fn read_u32(data: [u8], mut at: u64) -> u32 {
+    at += 4
+    std.bytes.load_u32_le(data, at - 4)
+}
+
+priv fn read_text(data: [u8], mut at: u64) -> str {
+    let n = read_u32(data, mut at).to_u64()
+    at += n
+    text_of(data[at - n..at])
+}
+
+/// Bytes that are known to be text.
+priv fn text_of(bytes: [u8]) -> str { std.text.from_utf8_slice(bytes) catch { _ => "" } }

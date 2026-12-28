@@ -1,0 +1,31 @@
+<!doctype html><meta charset="utf-8"><style>table{border-collapse:collapse;width:100%}td{padding:8px;border-top:1px solid #ddd}.danger{background:#f2dede}.col-md-1{width:8%}.col-md-4{width:33%}.col-md-6{width:50%}</style><div id="host"></div>
+<script type="module">
+const lib = new URLSearchParams(location.search).get('lib')
+const host = document.getElementById('host')
+const app = await (await import(`/dist/${lib}.js`)).start(host)
+const flush = app.flush ?? (() => {})
+const done = async () => { if (app.later) await app.later(); else flush() }
+const rows = () => host.querySelectorAll('tr')
+const link = (i, k) => rows()[i].querySelectorAll('a')[k]
+// Script time ends when the DOM is up to date; total adds style and layout.
+async function time(f) { void document.body.offsetHeight; const t0 = performance.now(); f(); if (app.later) await app.later(); else flush(); const t1 = performance.now(); void document.body.offsetHeight; return [t1 - t0, performance.now() - t0] }
+const text = i => rows()[i].textContent
+const ok = (c, m) => { if (!c) throw Error(lib + ': ' + m) }
+window.race = async function (rounds) {
+  const out = {}, rec = (k, v) => (out[k] ??= []).push(v)
+  for (let r = 0; r < rounds; r++) {
+    app.clear(); await done()
+    rec('create 1,000', await time(() => app.run(1000))); ok(rows().length === 1000, 'create')
+    rec('replace all', await time(() => app.run(1000))); ok(rows().length === 1000, 'replace')
+    const before = text(10); rec('update every 10th', await time(() => app.update())); ok(text(10) === before + ' !!!' && !text(11).includes('!!!'), 'update')
+    { let a = link(3, 0), b = link(500, 0); let s = 0, l = 0; for (let i = 0; i < 20; i++) { const [x, y] = await time(() => (i % 2 ? a : b).click()); s += x; l += y } rec('select row', [s / 20, l / 20]); ok(rows()[3].className === 'danger' && rows()[500].className !== 'danger', 'select') }
+    { const a = text(1), b = text(998); rec('swap rows', await time(() => app.swap())); ok(text(1) === b && text(998) === a, 'swap') }
+    { const a = link(4, 1), t = text(5); rec('remove row', await time(() => a.click())); ok(rows().length === 999 && text(4) === t, 'remove') }
+    rec('append 1,000', await time(() => app.add(1000))); ok(rows().length === 1999, 'append')
+    rec('clear', await time(() => app.clear())); ok(rows().length === 0, 'clear')
+    if (r % 4 === 0) { rec('create 10,000', await time(() => app.run(10000))); ok(rows().length === 10000, 'many'); app.clear(); await done() }
+  }
+  return out
+}
+window.ready = true
+</script>

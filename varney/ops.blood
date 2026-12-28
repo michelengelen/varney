@@ -1,0 +1,236 @@
+namespace varney
+
+/// DOM edits as 32-bit words, and all their text in one piece so the browser decodes it once.
+/// `js/varney.js` reads both. Text lengths count UTF-16 units, as JavaScript strings do.
+struct Out {
+    words: std.bytes.Bytes
+    chars: std.bytes.Bytes
+    edits: u64 = 0
+    /// The last `OP_MAKE`, if nothing came after it: its shape, where its count is and where it
+    /// ends. The next element of that shape joins it. The same goes for `OP_FORGET`.
+    run_shape: u32 = NONE
+    run_at: u64 = 0
+    run_end: u64 = 0
+    gone_at: u64 = 0
+    gone_end: u64 = 0
+}
+
+fn Out.new() -> Out { Out { words: std.bytes.Bytes.new(), chars: std.bytes.Bytes.new() } }
+
+const OP_NAME: u32 = 1          // id len: a new interned name
+const OP_LISTEN: u32 = 2        // name: listen for this event on the container
+const OP_BUILD: u32 = 3         // id, then an element in B_ words: make it and put it in place
+const OP_SHAPE: u32 = 4         // shape, then an element in B_ words: keep it to copy
+const OP_DYN: u32 = 5           // shape number name count steps..: a text (name NONE) or attribute that varies
+const OP_MAKE: u32 = 6          // shape count, then per copy its id and the length of each varying text, or SAME
+const OP_SET: u32 = 7           // id shape number len: change a varying value of a copy
+const OP_INTO: u32 = 8          // parent before: where the next nodes go
+const OP_DONE: u32 = 9          // back to where nodes went before that
+const OP_AT: u32 = 10           // id: select a node
+const OP_WALK: u32 = 11         // id count steps..: select a node below it
+const OP_KEEP: u32 = 12         // id: name the selected node
+const OP_TEXT: u32 = 13         // len: text of the selected node
+const OP_ATTR: u32 = 14         // name len
+const OP_DROP: u32 = 15         // name
+const OP_FILL: u32 = 16         // the next nodes go into the selected node, from its first child on
+const OP_SKIP: u32 = 17         // count: past nodes that are there already
+const OP_REVEAL: u32 = 18       // parent start, then per child an id, or SKIP_BIT | count, then NONE
+const OP_REMOVE: u32 = 19       // id
+const OP_CLEAR: u32 = 20        // id: remove all children
+const OP_FORGET: u32 = 21       // first count: those nodes are gone
+const OP_MOVE: u32 = 22         // id parent before
+const OP_CALL: u32 = 23         // len len: a message for the page
+const OP_NEW_TEXT: u32 = 24     // id len
+
+const B_OPEN: u32 = 1           // name
+const B_SVG: u32 = 2            // name
+const B_ATTR: u32 = 3           // name len
+const B_TEXT: u32 = 4           // len
+const B_CLOSE: u32 = 5
+const SKIP_BIT: u32 = 0x8000_0000
+const SAME: u32 = 0xffff_ffff
+
+/// Writes one word. Not inlined, which would make the app a good deal larger.
+@inline(never) fn Out.w(mut o: Out, word: u32) { o.words.push_u32_le(word) }
+
+/// Starts an edit that the page can see.
+fn Out.op(mut o: Out, op: u32) {
+    o.edits += 1
+    o.w(op)
+}
+
+/// Starts an instruction that changes nothing by itself.
+@inline fn Out.quiet(mut o: Out, op: u32) { o.w(op) }
+
+/// Queues text and writes its length.
+fn Out.chars_of(mut o: Out, bytes: [u8]) {
+    o.words.push_u32_le(utf16_len(bytes))
+    o.chars.push_bytes(bytes)
+}
+
+priv fn utf16_len(bytes: [u8]) -> u32 {
+    // Mostly plain ASCII, which can be told eight bytes at a time.
+    let at: u64 = 0
+    while at + 8 <= bytes.len() {
+        if std.bytes.load_u64_le(bytes, at) & 0x8080_8080_8080_8080 != 0 { return count_units(bytes) }
+        at += 8
+    }
+    while at < bytes.len() {
+        if bytes[at] >= 0x80 { return count_units(bytes) }
+        at += 1
+    }
+    bytes.len().to_u32()
+}
+
+@cold priv fn count_units(bytes: [u8]) -> u32 {
+    let n: u32 = 0
+    for b in bytes {
+        // Continuation bytes add nothing; four-byte characters take two units.
+        if b & 0xc0 != 0x80 { n += 1 }
+        if b >= 0xf0 { n += 1 }
+    }
+    n
+}
+
+/// Begins a copy of `shape`, joining the run before it if there is one.
+fn Out.make(mut o: Out, shape: u32, id: u32) {
+    o.edits += 1
+    if o.run_shape == shape && o.run_end == o.words.len() {
+        o.words.put_u32_le(o.run_at, std.bytes.load_u32_le(o.words.view_of(), o.run_at) + 1)
+    } else {
+        o.words.push_u32_le(OP_MAKE)
+        o.words.push_u32_le(shape)
+        o.run_shape = shape
+        o.run_at = o.words.len()
+        o.words.push_u32_le(1)
+    }
+    o.words.push_u32_le(id)
+}
+
+@inline fn Out.made(mut o: Out) { o.run_end = o.words.len() }
+
+fn Out.forget(mut o: Out, id: u32) {
+    if o.gone_end == o.words.len() && o.gone_end > 0 {
+        let first = std.bytes.load_u32_le(o.words.view_of(), o.gone_at)
+        let count = std.bytes.load_u32_le(o.words.view_of(), o.gone_at + 4)
+        if id == first + count { o.words.put_u32_le(o.gone_at + 4, count + 1); return }
+        if id + 1 == first {
+            o.words.put_u32_le(o.gone_at, id)
+            o.words.put_u32_le(o.gone_at + 4, count + 1)
+            return
+        }
+    }
+    o.words.push_u32_le(OP_FORGET)
+    o.gone_at = o.words.len()
+    o.words.push_u32_le(id)
+    o.words.push_u32_le(1)
+    o.gone_end = o.words.len()
+}
+
+fn Out.clear(mut o: Out) {
+    o.words.clear()
+    o.chars.clear()
+    o.run_shape = NONE
+    o.gone_end = 0
+}
+
+/// Names both sides know from the start. `js/varney.js` has the same list.
+const NAMES: [str; 47] = [
+    "div", "span", "p", "a", "button", "input", "label", "ul", "li", "h1", "h2", "h3",
+    "table", "tbody", "thead", "tr", "td", "th", "form", "section", "main", "header", "footer", "nav",
+    "svg", "img", "strong", "em", "code", "pre", "select", "option", "textarea", "class", "id", "style",
+    "title", "href", "type", "value", "placeholder", "role", "aria-label", "disabled", "checked", "hidden",
+    "click",
+]
+const N_DIV: u32 = 0
+const N_SPAN: u32 = 1
+const N_P: u32 = 2
+const N_A: u32 = 3
+const N_BUTTON: u32 = 4
+const N_INPUT: u32 = 5
+const N_LABEL: u32 = 6
+const N_UL: u32 = 7
+const N_LI: u32 = 8
+const N_H1: u32 = 9
+const N_H2: u32 = 10
+const N_TR: u32 = 15
+const N_TD: u32 = 16
+const N_SECTION: u32 = 19
+const N_SVG: u32 = 24
+const N_CLASS: u32 = 33
+const N_ID: u32 = 34
+const N_STYLE: u32 = 35
+const N_TITLE: u32 = 36
+const N_HREF: u32 = 37
+const N_TYPE: u32 = 38
+const N_VALUE: u32 = 39
+const N_PLACEHOLDER: u32 = 40
+const N_ROLE: u32 = 41
+const N_ARIA_LABEL: u32 = 42
+const N_DISABLED: u32 = 43
+const N_CHECKED: u32 = 44
+const N_HIDDEN: u32 = 45
+const N_CLICK: u32 = 46
+
+/// Tags, attributes and events as numbers. `more` has the ones that are not in `NAMES`.
+struct Names { more: Vec<str>, ids: Index, heard: Vec<bool> }
+
+fn Names.new() -> Names {
+    let n = Names { more: [], ids: Index {}, heard: Vec.filled(NAMES.len(), false) }
+    for k in 0..NAMES.len() { n.ids.add(std.hash.wyhash(NAMES[k], 0), k.to_u32()) }
+    n
+}
+
+fn Names.is(n: Names, id: u32, name: str) -> bool {
+    let k = id.to_u64()
+    if k < NAMES.len() { NAMES[k] == name } else { n.more[k - NAMES.len()] == name }
+}
+
+fn Names.text(n: Names, id: u32) -> str {
+    let k = id.to_u64()
+    if k < NAMES.len() { NAMES[k].clone() } else { n.more[k - NAMES.len()].clone() }
+}
+
+fn Core.intern(mut c: Core, name: str) -> u32 {
+    let key = std.hash.wyhash(name, 0)
+    let known = c.names.ids.find(key)
+    if known != NONE {
+        assert c.names.is(known, name)
+        return known
+    }
+    let id = (NAMES.len() + c.names.more.len()).to_u32()
+    c.names.ids.add(key, id)
+    c.names.more.push(name.clone())
+    c.names.heard.push(false)
+    c.out.quiet(OP_NAME)
+    c.out.w(id)
+    c.out.chars_of(name)
+    id
+}
+
+/// Numbers by hash. Entries are never taken out.
+struct Index { keys: Vec<u64> = [], ids: Vec<u32> = [], count: u64 = 0 }
+
+fn Index.find(x: Index, key: u64) -> u32 {
+    if x.count == 0 { return NONE }
+    let mask = x.ids.len() - 1
+    let at = key & mask
+    while x.ids[at] != NONE && x.keys[at] != key { at = (at + 1) & mask }
+    x.ids[at]
+}
+
+fn Index.add(mut x: Index, key: u64, id: u32) {
+    if x.count * 2 >= x.ids.len() {
+        let old = std.mem.replace(mut x, Index {})
+        let size = if old.ids.len() == 0 { 128 } else { old.ids.len() * 2 }
+        x.keys = Vec.filled(size, 0u64)
+        x.ids = Vec.filled(size, NONE)
+        for k in 0..old.ids.len() { if old.ids[k] != NONE { x.add(old.keys[k], old.ids[k]) } }
+    }
+    let mask = x.ids.len() - 1
+    let at = key & mask
+    while x.ids[at] != NONE { at = (at + 1) & mask }
+    x.keys[at] = key
+    x.ids[at] = id
+    x.count += 1
+}

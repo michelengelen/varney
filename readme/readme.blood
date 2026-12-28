@@ -1,0 +1,49 @@
+namespace readme
+
+@derive(bind.Pack) pub struct Counter { name: str }
+
+impl varney.Component for Counter {
+    fn name() -> str { "Counter" }
+    fn draw(c: Counter, mut ui: varney.Ui) {
+        let count = ui.use_state(0i64)
+        ui.use_effect(count.value) { mut ui => ui.send("title", "${c.name}: ${count.value}") }
+
+        ui.div(class: "counter") { mut ui =>
+            ui.p("${c.name} is at ${count.value}")
+            ui.button("Add one") { mut ui => count.set(mut ui, count.value + 1) }
+        }
+    }
+}
+
+@derive(bind.Pack) struct Todo { name: str, done: bool = false }
+@derive(bind.Pack) struct Todos {}
+impl varney.Component for Todos {
+    fn name() -> str { "Todos" }
+    fn draw(_c: Todos, mut ui: varney.Ui) {
+        let todos = ui.use_list<Todo>([])
+        let win = ui.use_window(todos, row: 32, height: 480)
+        ui.ul() { mut ui => ui.each(todos) { todo => TodoRow { todo } } }
+        ui.window(win) { todo => TodoRow { todo } }
+        ui.button("add") { mut ui => todos.push(mut ui, Todo { name: "Milk" }) }
+    }
+}
+@derive(bind.Pack) struct TodoRow { todo: varney.Item<Todo> }
+impl varney.Component for TodoRow {
+    fn name() -> str { "TodoRow" }
+    fn draw(c: TodoRow, mut ui: varney.Ui) {
+        let t = c.todo.get(mut ui)
+        ui.li(class: if t.done { "done" } else { "" }) { mut ui =>
+            ui.button("do") { mut ui => c.todo.update(mut ui) { mut t => t.done = true } }
+            ui.button("cut") { mut ui => c.todo.remove(mut ui) }
+        }
+    }
+}
+test "the examples in the README work" {
+    let r = varney.Root.new(Counter { name: "A" })
+    assert r.click("Add one") && r.html().contains("A is at 1")
+    let r = varney.Root.new(Todos {})
+    assert r.click("add") && r.click("add") && r.click("do")
+    // Shown twice: in the list and in the window.
+    assert std.text.split(r.html(), "class=\"done\"").len() == 3
+    assert r.click("cut") && std.text.split(r.html(), "<li").len() == 3
+}

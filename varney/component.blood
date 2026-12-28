@@ -1,0 +1,58 @@
+namespace varney
+
+/// A component is a struct of props that can draw itself:
+///
+/// ```blood
+/// @derive(bind.Pack) pub struct Hello { name: str }
+/// impl varney.Component for Hello {
+///     fn name() -> str { "Hello" }
+///     fn draw(c: Hello, mut ui: varney.Ui) { ui.p("Hi ${c.name}") }
+/// }
+/// ```
+///
+/// Because the props are plain data and `draw` captures nothing, Varney can run one component again
+/// without running anything around it.
+pub trait Component {
+    /// Tells component types apart. Use the type's own name.
+    fn name() -> str;
+    fn draw(c: Self, mut ui: Ui);
+}
+
+struct Kind { name: str, run: fn(mut Ui, u32) -> () }
+
+/// The component types an app uses. Blood does not keep functions alive between calls from the
+/// browser, so the app's export lists them once; see [[serve]].
+pub struct Components { kinds: Vec<Kind>, last: u64 = 0 }
+
+pub fn Components.add<C: Component + bind.Pack>(mut c: Components) { let _ = c.find<C>() }
+
+fn Components.find<C: Component + bind.Pack>(mut c: Components) -> u32 {
+    let name = Component.name<C>()
+    // A list puts the same type over and over.
+    if c.last < c.kinds.len() && c.kinds[c.last].name == name { return c.last.to_u32() }
+    for i in 0..c.kinds.len() { if c.kinds[i].name == name { c.last = i; return i.to_u32() } }
+    c.kinds.push(Kind { name, run: { mut ui, cell => run_packed<C>(mut ui, cell) } })
+    (c.kinds.len() - 1).to_u32()
+}
+
+priv fn run_packed<C: Component + bind.Pack>(mut ui: Ui, cell: u32) {
+    let c = ui.core.cells[cell.to_u64()]
+    let from = c.props.to_u64()
+    unpack<C>(ui.core.heap.view_of()[from..from + c.props_len.to_u64()]).draw(mut ui)
+}
+
+priv fn pack<T: bind.Pack>(x: T) -> Vec<u8> {
+    let out: Vec<u8> = []
+    x.pack(mut out.items)
+    out
+}
+
+/// Traps if the bytes are not a `T`: hooks were called in a different order than last time.
+priv fn unpack<T: bind.Pack>(bytes: [u8]) -> T {
+    try {
+        let r = bind.reader(bytes)?
+        let v = bind.Pack.unpack<T>(bytes, mut r)?
+        bind.finished(bytes, r)?
+        move v
+    } catch { _ => { assert false; unpack<T>(bytes) } }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "varney",
+  "version": "0.4.0",
+  "description": "The browser half of Varney, a UI library for the Blood programming language",
+  "keywords": ["blood", "blood-lang", "ui", "webassembly", "wasm"],
+  "homepage": "https://github.com/michelengelen/varney#readme",
+  "bugs": "https://github.com/michelengelen/varney/issues",
+  "repository": { "type": "git", "url": "git+https://github.com/michelengelen/varney.git", "directory": "varney/js" },
+  "license": "MIT",
+  "author": "Michel Engelen",
+  "type": "module",
+  "exports": "./varney.js",
+  "files": ["varney.js"]
+}

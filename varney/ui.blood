@@ -1,0 +1,425 @@
+namespace varney
+
+/// Stands for an attribute that was left out.
+const UNSET: str = "\u{0}"
+
+/// Attributes of an element, written as labels: `ui.div(class: "card", id: "main") { .. }`.
+/// Links, buttons and fields take more; anything else goes through [[Ui.attr]]. As in React, an
+/// attribute that is left out is not there, and one set to `""` is there and empty.
+pub struct Props {
+    /// Keeps a list item's identity when the list changes. Not sent to the DOM.
+    pub key: u64 = NO_KEY
+    pub class: str = UNSET
+    pub id: str = UNSET
+    pub style: str = UNSET
+}
+
+/// Attributes of [[Ui.a]].
+pub struct LinkProps {
+    pub key: u64 = NO_KEY
+    pub class: str = UNSET
+    pub id: str = UNSET
+    pub style: str = UNSET
+    pub href: str = UNSET
+    pub title: str = UNSET
+    /// `aria-label` in HTML.
+    pub label: str = UNSET
+}
+
+/// Attributes of [[Ui.button]].
+pub struct ButtonProps {
+    pub key: u64 = NO_KEY
+    pub class: str = UNSET
+    pub id: str = UNSET
+    pub style: str = UNSET
+    pub title: str = UNSET
+    /// `aria-label` in HTML.
+    pub label: str = UNSET
+    /// `type` in HTML, which is a keyword here.
+    pub kind: str = "button"
+    pub disabled: bool = false
+}
+
+/// Attributes of [[Ui.input]] and [[Ui.checkbox]].
+pub struct InputProps {
+    pub key: u64 = NO_KEY
+    pub class: str = UNSET
+    pub id: str = UNSET
+    pub style: str = UNSET
+    /// `aria-label` in HTML.
+    pub label: str = UNSET
+    pub placeholder: str = UNSET
+    /// `type` in HTML, which is a keyword here.
+    pub kind: str = UNSET
+    pub value: str = UNSET
+    pub checked: bool = false
+    pub disabled: bool = false
+}
+
+/// Identity of a component among its siblings: `ui.put(Row { .. }, key: item.id)`.
+pub struct Key { pub key: u64 = NO_KEY }
+
+/// Turns text into a key.
+pub fn key_of(text: str) -> u64 { std.hash.wyhash(text, 0) }
+
+/// What the browser reported. Fields an event does not have stay empty.
+pub struct Event {
+    pub value: str = ""
+    pub key: str = ""
+    pub checked: bool = false
+    pub shift: bool = false
+    pub ctrl: bool = false
+    pub alt: bool = false
+    pub meta: bool = false
+    /// How far the element is scrolled down, in CSS pixels.
+    pub top: u64 = 0
+}
+
+/// The builder every component draws into.
+pub struct Ui { priv components: Components, priv core: Core }
+
+// ── Components ──────────────────────────────────────────────────────────────────────────────
+
+/// Puts a component on the page. It runs again when a value it read changes, or when it is put
+/// again with different props. Otherwise it is left alone.
+pub fn Ui.put<C: Component + bind.Pack>(mut ui: Ui, c: C, k: Key = Key {}) {
+    if ui.core.run.phase == .Replay { ui.core.run.at += 1; return }
+    assert ui.core.drawing()
+    let kind = ui.components.find<C>()
+    if ui.core.run.phase == .Guess {
+        if k.key == NO_KEY && ui.core.expected(tag(6, kind, ui.core.run.depth)) {
+            let from = ui.core.heap.len().to_u32()
+            c.pack(mut ui.core.heap.items)
+            let d = ui.core.shapes[ui.core.guess.to_u64()].steps[ui.core.run.at.to_u64()].dom.to_u64() - 1
+            ui.core.vals[ui.core.vals_from + d] = Val { at: from, len: ui.core.heap.len().to_u32() - from }
+            ui.core.run.at += 1
+            return
+        }
+        ui.core.bail()
+    }
+    let from = ui.core.text.len()
+    c.pack(mut ui.core.text.items)
+    ui.core.push(.Child, kind, k.key, from)
+}
+
+// ── Elements ────────────────────────────────────────────────────────────────────────────────
+
+/// Any element. `body` draws the children and attaches handlers.
+pub fn Ui.el(mut ui: Ui, tag: str, p: Props = Props {}, body: (mut Ui) -> ()) {
+    if ui.core.start_named(tag, p) { body(mut ui); ui.core.close() }
+}
+
+/// [[Ui.el]] without a closure: `if ui.begin("li") { ..; ui.end() }`. Call `end` exactly when
+/// `begin` said true.
+pub fn Ui.begin(mut ui: Ui, tag: str, p: Props = Props {}) -> bool {
+    ui.core.start_named(tag, p)
+}
+
+pub fn Ui.end(mut ui: Ui) { ui.core.close() }
+
+/// An element that only holds text.
+pub fn Ui.leaf(mut ui: Ui, tag: str, text: str, p: Props = Props {}) {
+    if ui.core.start_named(tag, p) { ui.core.put_text(.Text, 0, text); ui.core.close() }
+}
+
+pub fn Ui.text(mut ui: Ui, text: str) { ui.core.put_text(.Text, 0, text) }
+
+/// Sets an attribute of the element being drawn. Comes before the element's children.
+pub fn Ui.attr(mut ui: Ui, name: str, value: str) {
+    let id = ui.core.name_here(name)
+    ui.core.put_text(.Attr, id, value)
+}
+
+pub fn Ui.div(mut ui: Ui, p: Props = Props {}, body: (mut Ui) -> ()) { if ui.core.start(N_DIV, p) { body(mut ui); ui.core.close() } }
+pub fn Ui.section(mut ui: Ui, p: Props = Props {}, body: (mut Ui) -> ()) { if ui.core.start(N_SECTION, p) { body(mut ui); ui.core.close() } }
+pub fn Ui.ul(mut ui: Ui, p: Props = Props {}, body: (mut Ui) -> ()) { if ui.core.start(N_UL, p) { body(mut ui); ui.core.close() } }
+pub fn Ui.li(mut ui: Ui, p: Props = Props {}, body: (mut Ui) -> ()) { if ui.core.start(N_LI, p) { body(mut ui); ui.core.close() } }
+pub fn Ui.tr(mut ui: Ui, p: Props = Props {}, body: (mut Ui) -> ()) { if ui.core.start(N_TR, p) { body(mut ui); ui.core.close() } }
+pub fn Ui.td(mut ui: Ui, p: Props = Props {}, body: (mut Ui) -> ()) { if ui.core.start(N_TD, p) { body(mut ui); ui.core.close() } }
+pub fn Ui.h1(mut ui: Ui, text: str, p: Props = Props {}) { ui.core.leaf(N_H1, text, p) }
+pub fn Ui.h2(mut ui: Ui, text: str, p: Props = Props {}) { ui.core.leaf(N_H2, text, p) }
+pub fn Ui.p(mut ui: Ui, text: str, p: Props = Props {}) { ui.core.leaf(N_P, text, p) }
+pub fn Ui.span(mut ui: Ui, text: str, p: Props = Props {}) { ui.core.leaf(N_SPAN, text, p) }
+
+/// A link and its click handler.
+pub fn Ui.a(mut ui: Ui, text: str, p: LinkProps = LinkProps {}, on_click: (mut Ui) -> ()) {
+    if ui.core.open(N_A, p.key) {
+        ui.core.base(p.class, p.id, p.style)
+        ui.core.maybe(N_HREF, p.href)
+        ui.core.maybe(N_TITLE, p.title)
+        ui.core.maybe(N_ARIA_LABEL, p.label)
+        if ui.core.on(N_CLICK) { on_click(mut ui); ui.core.run.phase = .Replay }
+        ui.core.put_text(.Text, 0, text)
+        ui.core.close()
+    }
+}
+
+/// A button and its click handler: `ui.button("Add") { mut ui => .. }`.
+pub fn Ui.button(mut ui: Ui, text: str, p: ButtonProps = ButtonProps {}, on_click: (mut Ui) -> ()) {
+    if ui.core.open(N_BUTTON, p.key) {
+        ui.core.maybe(N_TYPE, p.kind)
+        ui.core.base(p.class, p.id, p.style)
+        ui.core.maybe(N_TITLE, p.title)
+        ui.core.maybe(N_ARIA_LABEL, p.label)
+        if p.disabled { ui.core.put_text(.Attr, N_DISABLED, "") }
+        if ui.core.on(N_CLICK) { on_click(mut ui); ui.core.run.phase = .Replay }
+        ui.core.put_text(.Text, 0, text)
+        ui.core.close()
+    }
+}
+
+/// A controlled text field: it always shows `value`, and `on_input` gets what was typed.
+pub fn Ui.input(mut ui: Ui, p: InputProps = InputProps {}, on_input: (mut Ui, str) -> ()) {
+    if !ui.core.open(N_INPUT, p.key) { return }
+    ui.core.maybe(N_TYPE, p.kind)
+    ui.core.field(p)
+    if p.value == UNSET { ui.core.put_text(.Attr, N_VALUE, "") } else { ui.core.put_text(.Attr, N_VALUE, p.value) }
+    ui.on_input(on_input)
+    ui.core.close()
+}
+
+/// A controlled checkbox showing `checked`.
+pub fn Ui.checkbox(mut ui: Ui, p: InputProps = InputProps {}, on_change: (mut Ui, bool) -> ()) {
+    if !ui.core.open(N_INPUT, p.key) { return }
+    ui.core.put_text(.Attr, N_TYPE, "checkbox")
+    ui.core.field(p)
+    ui.core.maybe(N_VALUE, p.value)
+    if p.checked { ui.core.put_text(.Attr, N_CHECKED, "") }
+    if ui.fires("change") {
+        let on = ui.core.payload.checked
+        on_change(mut ui, on)
+        ui.core.run.phase = .Replay
+    }
+    ui.core.close()
+}
+
+// ── Events ──────────────────────────────────────────────────────────────────────────────────
+
+/// Handles any DOM event on the element being drawn. Comes before the element's children.
+pub fn Ui.on(mut ui: Ui, event: str, f: (mut Ui, Event) -> ()) {
+    if ui.fires(event) {
+        let e = std.mem.replace(mut ui.core.payload, Event {})
+        f(mut ui, e)
+        ui.core.payload = move e
+        ui.core.run.phase = .Replay
+    }
+}
+
+pub fn Ui.on_click(mut ui: Ui, f: (mut Ui) -> ()) {
+    if ui.core.on(N_CLICK) { f(mut ui); ui.core.run.phase = .Replay }
+}
+
+pub fn Ui.on_input(mut ui: Ui, f: (mut Ui, str) -> ()) {
+    if ui.core.on(N_INPUT) {
+        let value = ui.core.payload.value.clone()
+        f(mut ui, value)
+        ui.core.run.phase = .Replay
+    }
+}
+
+/// Handles a form's submit and stops the browser from loading a new page.
+pub fn Ui.on_submit(mut ui: Ui, f: (mut Ui) -> ()) {
+    if ui.fires("submit") { ui.prevent_default(); f(mut ui); ui.core.run.phase = .Replay }
+}
+
+pub fn Ui.prevent_default(mut ui: Ui) { ui.core.flags = ui.core.flags | 1 }
+pub fn Ui.stop_propagation(mut ui: Ui) { ui.core.flags = ui.core.flags | 2 }
+
+/// Sends a message to the host page, from a handler or effect.
+pub fn Ui.send(mut ui: Ui, name: str, payload: str) {
+    assert ui.core.run.phase == .Handler
+    ui.core.out.quiet(OP_CALL)
+    ui.core.out.chars_of(name)
+    ui.core.out.chars_of(payload)
+}
+
+priv fn Ui.fires(mut ui: Ui, event: str) -> bool {
+    let name = ui.core.name_here(event)
+    ui.core.on(name)
+}
+
+// ── What the elements are made of ───────────────────────────────────────────────────────────
+
+/// Number of a name. While checking a shape, usually the one that is expected here.
+fn Core.name_here(mut c: Core, name: str) -> u32 {
+    if c.run.phase == .Guess && c.run.at.to_u64() < c.shapes[c.guess.to_u64()].steps.len() {
+        let id = (c.shapes[c.guess.to_u64()].steps[c.run.at.to_u64()].tag >> 8 & 0xffff_ffff).to_u32()
+        if c.names.is(id, name) { return id }
+    }
+    c.intern(name)
+}
+
+@inline fn Core.open_named(mut c: Core, tag: str, key: u64) -> bool {
+    let name = c.name_here(tag)
+    c.open(name, key)
+}
+
+/// Whether the shape has this as the next slot.
+@inline fn Core.expected(c: Core, tag: u64) -> bool {
+    let at = c.run.at.to_u64()
+    let g = c.guess.to_u64()
+    at < c.shapes[g].steps.len() && c.shapes[g].steps[at].tag == tag
+}
+
+fn Core.open(mut c: Core, name: u32, key: u64) -> bool {
+    if c.run.phase == .Guess {
+        if key == NO_KEY && c.expected(tag(1, name, c.run.depth)) {
+            c.run.at += 1
+            c.run.depth += 1
+            return true
+        }
+        c.bail()
+    }
+    c.open_slow(name, key)
+}
+
+fn Core.open_slow(mut c: Core, name: u32, key: u64) -> bool {
+    if c.run.phase == .Replay {
+        let here = c.run.at
+        let s = c.slot(c.run.cell.to_u64(), here)
+        // A component must draw the same thing from the same state, or its handlers cannot be found.
+        assert (s.kind == .Element || s.kind == .Svg) && s.name == name
+        if c.run.target == NONE || c.run.target <= here || c.run.target >= here + s.size { c.run.at = here + s.size; return false }
+        c.run.at = here + 1
+        c.open.push(here)
+        return true
+    }
+    // Drawing belongs in a component, not in a handler or effect.
+    assert c.run.phase == .Draw
+    let svg = name == N_SVG || if c.open.len() == c.run.open {
+        c.cells[c.run.cell.to_u64()].svg
+    } else {
+        c.slots[c.open[c.open.len() - 1].to_u64()].kind == .Svg
+    }
+    let here = c.slots.len().to_u32()
+    let from = c.text.len()
+    c.push(if svg { .Svg } else { .Element }, name, key, from)
+    c.open.push(here)
+    true
+}
+
+@inline fn Core.close(mut c: Core) {
+    // Closed too early? Then the next slot is not as deep as expected.
+    if c.run.phase == .Guess { c.run.depth -= 1; return }
+    c.close_slow()
+}
+
+fn Core.close_slow(mut c: Core) {
+    let top = c.open.len()
+    assert top > c.run.open
+    let here = c.open[top - 1]
+    c.open.truncate(top - 1)
+    if c.run.phase == .Replay {
+        c.run.at = here + c.slot(c.run.cell.to_u64(), here).size
+    } else {
+        c.slots[here.to_u64()].size = c.slots.len().to_u32() - here
+    }
+}
+
+fn Core.leaf(mut c: Core, name: u32, text: str, p: Props) {
+    if c.start(name, p) { c.put_text(.Text, 0, text); c.close() }
+}
+
+/// Adds text or an attribute.
+@inline fn Core.put_text(mut c: Core, kind: SlotKind, name: u32, value: str) {
+    if c.run.phase == .Guess && c.expected(tag(if kind == .Attr { 3 } else { 5 }, name, c.run.depth)) { c.value_here(value); return }
+    c.put_slow(kind, name, value)
+}
+
+/// The shape expects a text or attribute here, and this is its value.
+fn Core.value_here(mut c: Core, value: [u8]) {
+    let at = c.run.at
+    c.run.at = at + 1
+    let g = c.guess.to_u64()
+    let s = c.shapes[g].steps[at.to_u64()]
+    if s.dom != 0 { c.vary(s.dom.to_u64() - 1, value); return }
+    if s.len.to_u64() == value.len() && part(c.shapes[g].text, s.at, s.len) == value { return }
+    let d = c.promote(at)
+    c.vary(d, value)
+}
+
+fn Core.put_slow(mut c: Core, kind: SlotKind, name: u32, value: str) {
+    if c.run.phase == .Guess { c.bail() }
+    if c.run.phase == .Replay { c.expect(kind, name); c.run.at += 1; return }
+    assert c.run.phase == .Draw
+    // Attributes go right after the element.
+    if kind == .Attr { assert c.in_head() }
+    let from = c.text.len()
+    c.text.push_bytes(value)
+    c.push(kind, name, NO_KEY, from)
+}
+
+/// Adds a slot whose text starts at `from`.
+fn Core.push(mut c: Core, kind: SlotKind, name: u32, key: u64, from: u64) {
+    let parent = if c.open.len() == c.run.open { NONE } else { c.open[c.open.len() - 1] }
+    c.slots.push(Slot { kind, name, key, at: from.to_u32(), len: (c.text.len() - from).to_u32(), parent })
+}
+
+/// Whether the last slot is an element or one of its attributes or handlers.
+fn Core.in_head(c: Core) -> bool {
+    if c.open.len() == c.run.open { return false }
+    let last = c.slots[c.slots.len() - 1]
+    last.kind == .Attr || last.kind == .On || c.open[c.open.len() - 1].to_u64() == c.slots.len() - 1
+}
+
+/// Draws a handler, or says that this is the one to run now.
+fn Core.on(mut c: Core, event: u32) -> bool {
+    if c.run.phase == .Guess {
+        if c.expected(tag(4, event, c.run.depth)) { c.run.at += 1; return false }
+        c.bail()
+    }
+    if c.run.phase == .Replay {
+        c.expect(.On, event)
+        let here = c.run.at
+        c.run.at += 1
+        if here != c.run.target { return false }
+        c.run.target = NONE
+        c.run.phase = .Handler
+        return true
+    }
+    assert c.run.phase == .Draw
+    assert c.in_head()
+    if !c.names.heard[event.to_u64()] {
+        c.names.heard[event.to_u64()] = true
+        c.out.quiet(OP_LISTEN)
+        c.out.w(event)
+    }
+    let from = c.text.len()
+    c.push(.On, event, NO_KEY, from)
+    false
+}
+
+fn Core.expect(c: Core, kind: SlotKind, name: u32) {
+    let s = c.slot(c.run.cell.to_u64(), c.run.at)
+    assert s.kind == kind && s.name == name
+}
+
+/// Opens an element and gives it its attributes. In one place, so that each kind of element adds
+/// next to nothing to the app.
+fn Core.start(mut c: Core, name: u32, p: Props) -> bool {
+    if !c.open(name, p.key) { return false }
+    c.base(p.class, p.id, p.style)
+    true
+}
+
+fn Core.start_named(mut c: Core, tag: str, p: Props) -> bool {
+    if !c.open_named(tag, p.key) { return false }
+    c.base(p.class, p.id, p.style)
+    true
+}
+
+fn Core.base(mut c: Core, class: str, id: str, style: str) {
+    c.maybe(N_CLASS, class)
+    c.maybe(N_ID, id)
+    c.maybe(N_STYLE, style)
+}
+
+fn Core.field(mut c: Core, p: InputProps) {
+    c.base(p.class, p.id, p.style)
+    c.maybe(N_PLACEHOLDER, p.placeholder)
+    c.maybe(N_ARIA_LABEL, p.label)
+    if p.disabled { c.put_text(.Attr, N_DISABLED, "") }
+}
+
+/// An attribute, unless it was left out.
+@inline fn Core.maybe(mut c: Core, name: u32, value: str) { if value.len() != 1 || value.byte(0) != 0 { c.put_text(.Attr, name, value) } }

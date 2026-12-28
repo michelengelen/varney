@@ -1,0 +1,1 @@
+Package { name: "table", caps: [], deps: [Dep { name: "varney", caps: [] }], ffi: Ffi { symbols: ["varney"] } }

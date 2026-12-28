@@ -1,0 +1,50 @@
+namespace table
+
+@derive(bind.Pack) pub struct App {}
+impl varney.Component for App {
+    fn name() -> str { "App" }
+    fn draw(_a: App, mut ui: varney.Ui) {
+        let rows = ui.use_list<Item>([])
+        let next = ui.use_signal(1u64)
+        let picked = ui.use_signal(0u64)
+        ui.on_message("run") { mut ui, n =>
+            let n = std.num.parse_u64(n) ?? 0
+            let first = next.get(mut ui)
+            rows.set(mut ui, build(n, first))
+            next.set(mut ui, first + n)
+            picked.set(mut ui, 0)
+        }
+        ui.on_message("add") { mut ui, n =>
+            let n = std.num.parse_u64(n) ?? 0
+            let first = next.get(mut ui)
+            rows.append(mut ui, build(n, first))
+            next.set(mut ui, first + n)
+        }
+        ui.on_message("update") { mut ui, _ => for i in 0..(rows.len(mut ui) + 9) / 10 { rows.update(mut ui, i * 10) { mut row => row.label.push(" !!!") } } }
+        ui.on_message("swap") { mut ui, _ => rows.swap(mut ui, 1, 998) }
+        ui.on_message("clear") { mut ui, _ => rows.clear(mut ui) }
+        ui.el("table", class: "table") { mut ui => ui.el("tbody") { mut ui => ui.each(rows) { item => Row { item, picked } } } }
+    }
+}
+
+@derive(bind.Pack) pub struct Row { item: varney.Item<Item>, picked: varney.Signal<u64> }
+impl varney.Component for Row {
+    fn name() -> str { "Row" }
+    fn draw(r: Row, mut ui: varney.Ui) {
+        let row = r.item.get(mut ui)
+        ui.tr(class: if r.picked.is(mut ui, row.id) { "danger" } else { "" }) { mut ui =>
+            ui.td(class: "col-md-1") { mut ui => ui.text("${row.id}") }
+            ui.td(class: "col-md-4") { mut ui => ui.a(row.label) { mut ui => r.picked.set(mut ui, row.id) } }
+            ui.td(class: "col-md-1") { mut ui =>
+                ui.el("a") { mut ui =>
+                    ui.on_click { mut ui => r.item.remove(mut ui) }
+                    ui.el("span", class: "glyphicon glyphicon-remove") { mut ui => ui.attr("aria-hidden", "true") }
+                }
+            }
+            ui.td(class: "col-md-6") { _ => }
+        }
+    }
+}
+
+@export("varney")
+pub fn export(root: u64, op: u32, mut data: [u8]) -> u64 { varney.serve(root, op, mut data, App {}) { mut c => c.add<Row>() } }

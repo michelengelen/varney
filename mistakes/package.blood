@@ -1,0 +1,6 @@
+/// Checks that misuse stops the app. Apart from Varney because catching a trap needs C access.
+Package {
+    name: "mistakes"
+    deps: [Dep { name: "varney", caps: [] }]
+    ffi: Ffi {}
+}

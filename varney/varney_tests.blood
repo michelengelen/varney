@@ -1,0 +1,351 @@
+namespace varney.tests
+
+fn html_after(mut r: varney.Root, clicks: [str]) -> str {
+    for c in clicks { assert r.click(c) }
+    r.html()
+}
+
+// ── State, as in React ──────────────────────────────────────────────────────────────────────
+
+@derive(bind.Pack) struct Counter { name: str, step: i64 }
+impl varney.Component for Counter {
+    fn name() -> str { "Counter" }
+    fn draw(c: Counter, mut ui: varney.Ui) {
+        let count = ui.use_state(0i64)
+        ui.button("${c.name} ${count.value}") { mut ui => count.set(mut ui, count.value + c.step) }
+    }
+}
+@derive(bind.Pack) struct Pair {}
+impl varney.Component for Pair {
+    fn name() -> str { "Pair" }
+    fn draw(_c: Pair, mut ui: varney.Ui) {
+        ui.div(class: "pair") { mut ui =>
+            ui.put(Counter { name: "a", step: 1 })
+            ui.put(Counter { name: "b", step: 10 })
+        }
+    }
+}
+
+test "each component keeps its own state and runs alone" {
+    let r = varney.Root.new(Pair {})
+    assert r.html() == "<div class=\"pair\"><button type=\"button\">a 0</button><button type=\"button\">b 0</button></div>"
+    let draws = r.draws()
+    let edits = r.edits()
+    assert html_after(mut r, ["a 0", "b 0", "b 10"]) == "<div class=\"pair\"><button type=\"button\">a 1</button><button type=\"button\">b 20</button></div>"
+    assert r.draws() - draws == 3
+    assert r.edits() - edits == 3
+}
+
+@derive(bind.Pack) struct Batch {}
+impl varney.Component for Batch {
+    fn name() -> str { "Batch" }
+    fn draw(_c: Batch, mut ui: varney.Ui) {
+        let n = ui.use_state(0i64)
+        ui.div() { mut ui =>
+            ui.on_click { mut ui => n.update(mut ui) { mut x => x += 100 } }
+            ui.button("stale") { mut ui => n.set(mut ui, n.value + 1); n.set(mut ui, n.value + 1) }
+            ui.button("fresh") { mut ui => n.update(mut ui) { mut x => x += 1 }; n.update(mut ui) { mut x => x += 1 } }
+            ui.button("same") { mut ui => n.set(mut ui, n.value); ui.stop_propagation() }
+        }
+        ui.p("${n.value}")
+    }
+}
+
+test "one event, one render: value is what was drawn, update sees the latest" {
+    let r = varney.Root.new(Batch {})
+    let draws = r.draws()
+    assert html_after(mut r, ["stale"]).ends_with("<p>101</p>")
+    assert html_after(mut r, ["fresh"]).ends_with("<p>203</p>")
+    assert r.draws() - draws == 2
+    assert html_after(mut r, ["same"]).ends_with("<p>203</p>")
+    assert r.draws() - draws == 2
+}
+
+// ── Signals, as in Meteor ───────────────────────────────────────────────────────────────────
+
+@derive(bind.Pack) struct Picker {}
+impl varney.Component for Picker {
+    fn name() -> str { "Picker" }
+    fn draw(_c: Picker, mut ui: varney.Ui) {
+        let picked = ui.use_signal(0u64)
+        ui.ul() { mut ui => for id in 1..=50u64 { ui.put(Choice { id, picked }, key: id) } }
+        ui.put(Total { picked })
+    }
+}
+@derive(bind.Pack) struct Choice { id: u64, picked: varney.Signal<u64> }
+impl varney.Component for Choice {
+    fn name() -> str { "Choice" }
+    fn draw(c: Choice, mut ui: varney.Ui) {
+        ui.li(class: if c.picked.is(mut ui, c.id) { "on" } else { "" }) { mut ui =>
+            ui.button("pick ${c.id}") { mut ui => c.picked.set(mut ui, c.id) }
+        }
+    }
+}
+@derive(bind.Pack) struct Total { picked: varney.Signal<u64> }
+impl varney.Component for Total {
+    fn name() -> str { "Total" }
+    fn draw(c: Total, mut ui: varney.Ui) { ui.p("picked ${c.picked.get(mut ui)}") }
+}
+
+test "only readers run: two choices and the total, never the owner" {
+    let r = varney.Root.new(Picker {})
+    assert r.click("pick 7")
+    let draws = r.draws()
+    assert r.click("pick 9")
+    assert r.draws() - draws == 3
+    assert r.click("pick 9")
+    assert r.draws() - draws == 3
+    let html = r.html()
+    assert html.contains("<li class=\"on\"><button type=\"button\">pick 9</button></li>")
+    assert !html.contains("<li class=\"on\"><button type=\"button\">pick 7</button></li>")
+    assert html.ends_with("<p>picked 9</p>")
+}
+
+// ── Effects, memo, messages, cleanup ────────────────────────────────────────────────────────
+
+@derive(bind.Pack) struct Effects {}
+impl varney.Component for Effects {
+    fn name() -> str { "Effects" }
+    fn draw(_c: Effects, mut ui: varney.Ui) {
+        let n = ui.use_state(0i64)
+        let doubled = ui.use_state(0i64)
+        let log = ui.use_state("")
+        let open = ui.use_state(true)
+        ui.use_mount() { mut ui => log.update(mut ui) { mut s => s.push("mount ") } }
+        ui.use_effect(n.value) { mut ui =>
+            log.update(mut ui) { mut s => s.push("n${n.value} ") }
+            doubled.set(mut ui, n.value * 2)
+        }
+        let slow = ui.use_memo(n.value) { => n.value * 100 }
+        ui.on_message("tick") { mut ui, by => n.set(mut ui, n.value + (std.num.parse_i64(by) ?? 0)) }
+        ui.button("n") { mut ui => n.set(mut ui, n.value + 1) }
+        ui.button("toggle") { mut ui => open.set(mut ui, !open.value) }
+        ui.p("${n.value} ${doubled.value} $slow")
+        if open.value { ui.put(Leaver { log: log.signal, n: n.signal }) }
+        ui.p(log.value)
+    }
+}
+@derive(bind.Pack) struct Leaver { log: varney.Signal<str>, n: varney.Signal<i64> }
+impl varney.Component for Leaver {
+    fn name() -> str { "Leaver" }
+    fn draw(c: Leaver, mut ui: varney.Ui) {
+        let n = c.n.get(mut ui)
+        ui.use_unmount() { mut ui => c.log.update(mut ui) { mut s => s.push("bye$n ") } }
+        ui.text("here")
+    }
+}
+
+test "effects, memo, messages and cleanup" {
+    let r = varney.Root.new(Effects {})
+    assert r.html().ends_with("<p>0 0 0</p>here<p>mount n0 </p>")
+    assert html_after(mut r, ["n"]).ends_with("<p>1 2 100</p>here<p>mount n0 n1 </p>")
+    r.message("tick", "4")
+    assert r.html().ends_with("<p>5 10 500</p>here<p>mount n0 n1 n5 </p>")
+    assert html_after(mut r, ["toggle"]).ends_with("<p>5 10 500</p><p>mount n0 n1 n5 bye5 </p>")
+}
+
+// ── Components that nest themselves ─────────────────────────────────────────────────────────
+
+@derive(bind.Pack) struct Tree { depth: u64 }
+impl varney.Component for Tree {
+    fn name() -> str { "Tree" }
+    fn draw(c: Tree, mut ui: varney.Ui) {
+        let open = ui.use_state(true)
+        ui.li() { mut ui =>
+            ui.button("d${c.depth}") { mut ui => open.set(mut ui, !open.value) }
+            if open.value && c.depth > 0 { ui.ul() { mut ui => ui.put(Tree { depth: c.depth - 1 }) } }
+        }
+    }
+}
+
+test "a component can contain itself" {
+    let r = varney.Root.new(Tree { depth: 3 })
+    assert r.html().contains("d0")
+    let html = html_after(mut r, ["d2"])
+    assert html.contains("d2") && !html.contains("d1")
+    assert html_after(mut r, ["d2"]).contains("d0")
+}
+
+@derive(bind.Pack) struct Form {}
+impl varney.Component for Form {
+    fn name() -> str { "Form" }
+    fn draw(_c: Form, mut ui: varney.Ui) {
+        let name = ui.use_state("")
+        let ok = ui.use_state(false)
+        ui.input(value: name.value.clone(), placeholder: "Name") { mut ui, v => name.set(mut ui, v.clone()) }
+        ui.checkbox(checked: ok.value) { mut ui, on => ok.set(mut ui, on) }
+        ui.p("Hi ${name.value} ${ok.value}")
+    }
+}
+
+test "inputs hand over what was typed, and text is escaped" {
+    let r = varney.Root.new(Form {})
+    assert r.fire("input", "", varney.Event { value: "<b>&\"Jörg\"" }, 0)
+    assert r.fire("change", "", varney.Event { checked: true }, 0)
+    assert r.html().contains("<p>Hi &lt;b&gt;&amp;&quot;Jörg&quot; true</p>")
+}
+
+// ── Clicks that reach components further out ────────────────────────────────────────────────
+
+@derive(bind.Pack) struct Boxes {}
+impl varney.Component for Boxes {
+    fn name() -> str { "Boxes" }
+    fn draw(_c: Boxes, mut ui: varney.Ui) {
+        let order = ui.use_state<Vec<u64>>([1, 2, 3, 4])
+        let log = ui.use_signal("")
+        ui.div() { mut ui =>
+            ui.on_click { mut ui => log.update(mut ui) { mut s => s.push("all ") } }
+            for id in order.value {
+                ui.div(key: id) { mut ui =>
+                    ui.on_click { mut ui => log.update(mut ui) { mut s => s.push("box$id ") } }
+                    ui.put(Inner { id, log })
+                }
+            }
+        }
+        ui.button("reverse") { mut ui => order.update(mut ui) { mut o => o.reverse() } }
+        ui.button("drop first") { mut ui => order.update(mut ui) { mut o => o.retain { x => x != 1 && x != 4 } } }
+        ui.put(Show { log })
+    }
+}
+@derive(bind.Pack) struct Inner { id: u64, log: varney.Signal<str> }
+impl varney.Component for Inner {
+    fn name() -> str { "Inner" }
+    fn draw(c: Inner, mut ui: varney.Ui) {
+        ui.button("b${c.id}") { mut ui => c.log.update(mut ui) { mut s => s.push("b${c.id} ") } }
+    }
+}
+@derive(bind.Pack) struct Show { log: varney.Signal<str> }
+impl varney.Component for Show {
+    fn name() -> str { "Show" }
+    fn draw(c: Show, mut ui: varney.Ui) { ui.p(c.log.get(mut ui)) }
+}
+
+test "a click runs handlers from the inside out, also after the list changed" {
+    let r = varney.Root.new(Boxes {})
+    assert html_after(mut r, ["b3"]).ends_with("<p>b3 box3 all </p>")
+    assert html_after(mut r, ["reverse", "b1"]).ends_with("<p>b3 box3 all b1 box1 all </p>")
+    assert html_after(mut r, ["drop first", "b2"]).ends_with("<p>b3 box3 all b1 box1 all b2 box2 all </p>")
+}
+
+// ── Lists that know what changed ────────────────────────────────────────────────────────────
+
+@derive(bind.Pack) struct Task { name: str, done: bool = false }
+@derive(bind.Pack) struct Line { task: varney.Item<Task>, mark: str }
+impl varney.Component for Line {
+    fn name() -> str { "Line" }
+    fn draw(c: Line, mut ui: varney.Ui) {
+        let t = c.task.get(mut ui)
+        ui.li(class: if t.done { "done" } else { "open" }) { mut ui =>
+            ui.span("${c.mark}${t.name}")
+            ui.button("do ${t.name}") { mut ui => c.task.update(mut ui) { mut t => t.done = true } }
+            ui.button("cut ${t.name}") { mut ui => c.task.remove(mut ui) }
+        }
+    }
+}
+@derive(bind.Pack) struct Tasks {}
+impl varney.Component for Tasks {
+    fn name() -> str { "Tasks" }
+    fn draw(_c: Tasks, mut ui: varney.Ui) {
+        let tasks = ui.use_list<Task>([Task { name: n.clone() } for n in ["a", "b", "c", "d"]])
+        let mark = ui.use_state("-")
+        ui.ul() { mut ui => ui.each(tasks) { task => Line { task, mark: mark.value.clone() } } }
+        ui.put(Amount { tasks })
+        ui.button("add") { mut ui => tasks.push(mut ui, Task { name: "e" }) }
+        ui.button("first") { mut ui => tasks.insert(mut ui, 0, Task { name: "z" }) }
+        ui.button("swap") { mut ui => tasks.swap(mut ui, 0, 2) }
+        ui.button("turn") { mut ui => tasks.reverse(mut ui) }
+        ui.button("none") { mut ui => tasks.clear(mut ui) }
+        ui.button("mix") { mut ui => tasks.remove(mut ui, 1); tasks.push(mut ui, Task { name: "m" }); tasks.reverse(mut ui); tasks.update(mut ui, 0) { mut t => t.name = "M" } }
+        ui.button("star") { mut ui => mark.set(mut ui, "*") }
+    }
+}
+@derive(bind.Pack) struct Amount { tasks: varney.List<Task> }
+impl varney.Component for Amount {
+    fn name() -> str { "Amount" }
+    fn draw(c: Amount, mut ui: varney.Ui) { ui.p("${c.tasks.len(mut ui)} tasks") }
+}
+
+fn names(r: varney.Root) -> str {
+    let out = ""
+    for part in std.text.split(r.html(), "<span>") {
+        if part.contains("</span>") { out.push(std.text.split(part, "</span>")[0]) }
+    }
+    out
+}
+
+test "a list tells what changed, and only that is drawn" {
+    let r = varney.Root.new(Tasks {})
+    assert names(r) == "-a-b-c-d"
+    let draws = r.draws()
+    let edits = r.edits()
+    // One item, one attribute.
+    assert html_after(mut r, ["do b"]).contains("<li class=\"done\"><span>-b</span>")
+    assert r.draws() - draws == 1 && r.edits() - edits == 1
+    // The items stay as they are; two of them move.
+    assert r.click("swap") && names(r) == "-c-b-a-d"
+    assert r.draws() - draws == 1 && r.edits() - edits == 3
+    // The item and the count.
+    assert r.click("cut b") && names(r) == "-c-a-d"
+    assert r.draws() - draws == 2 && r.edits() - edits == 5
+    assert r.html().contains("<p>3 tasks</p>")
+    assert r.click("add") && r.click("first") && names(r) == "-z-c-a-d-e"
+    assert r.click("turn") && names(r) == "-e-d-a-c-z"
+    assert r.click("mix") && names(r) == "-M-z-c-a-e"
+    // The closure given to `each` reads state, so all items are asked again.
+    assert r.click("star") && names(r) == "*M*z*c*a*e"
+    assert r.click("none") && names(r) == "" && r.html().contains("<p>0 tasks</p>")
+    assert r.click("add") && names(r) == "*e"
+}
+
+/// Draws differently depending on its props, right before a list that changes in the same event.
+@derive(bind.Pack) struct Outer {}
+impl varney.Component for Outer {
+    fn name() -> str { "Outer" }
+    fn draw(_c: Outer, mut ui: varney.Ui) {
+        let odd = ui.use_state(false)
+        ui.on_message("both") { mut ui, _ => odd.update(mut ui) { mut x => x = !x } }
+        ui.put(Middle { odd: odd.value })
+    }
+}
+@derive(bind.Pack) struct Middle { odd: bool }
+impl varney.Component for Middle {
+    fn name() -> str { "Middle" }
+    fn draw(c: Middle, mut ui: varney.Ui) {
+        let list = ui.use_list<Task>([])
+        ui.on_message("both") { mut ui, name => list.push(mut ui, Task { name: name.clone() }) }
+        if c.odd { ui.p("odd") }
+        ui.each(list) { task => Line { task, mark: if c.odd { "+" } else { "-" } } }
+    }
+}
+
+test "a component is drawn with its new props before its list is, and once" {
+    let r = varney.Root.new(Outer {})
+    let draws = r.draws()
+    r.message("both", "a")
+    assert names(r) == "+a" && r.html().contains("<p>odd</p>")
+    // Outer, Middle and the line.
+    assert r.draws() - draws == 3
+    r.message("both", "b")
+    assert names(r) == "-a-b" && !r.html().contains("odd")
+}
+
+@derive(bind.Pack) struct Long {}
+impl varney.Component for Long {
+    fn name() -> str { "Long" }
+    fn draw(_c: Long, mut ui: varney.Ui) {
+        let tasks = ui.use_list<Task>([Task { name: n.clone() } for n in ["a", "b", "c"]])
+        ui.on_message("long") { mut ui, name => tasks.update(mut ui, 1) { mut t => t.name = name.clone() } }
+        ui.each(tasks) { task => Line { task, mark: "" } }
+    }
+}
+
+test "the memory of old values is used again and the other items keep theirs" {
+    let r = varney.Root.new(Long {})
+    let long = ""
+    for _i in 0..500u64 { long.push("x") }
+    for k in 0..2000u64 { r.message("long", "$long$k") }
+    r.message("long", "b")
+    assert names(r) == "abc"
+    // Drawn from the list again, not from what is on the page.
+    assert r.click("do a") && r.click("do c") && names(r) == "abc"
+}

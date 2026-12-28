@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Only for packing apps for production and for the browser tests",
+  "devDependencies": { "binaryen": "134.0.0", "playwright": "1.63.0" }
+}

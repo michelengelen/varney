@@ -1,0 +1,202 @@
+namespace varney
+
+/// A mounted app. In the browser [[serve]] keeps one; on a server or in a test, make your own.
+pub struct Root { priv ui: Ui }
+
+pub fn Root.new<A: Component + bind.Pack>(app: A) -> Root {
+    let r = Root { ui: Ui { components: Components { kinds: [] }, core: new_core() } }
+    let _ = r.ui.components.find<A>()
+    mount(mut r.ui, pack(app))
+    flush(mut r.ui)
+    r
+}
+
+/// The page as HTML.
+pub fn Root.html(r: Root) -> str {
+    let out = ""
+    push_cell(r.ui.core, 0, mut out)
+    out
+}
+
+/// How many times a component has run.
+pub fn Root.draws(r: Root) -> u64 { r.ui.core.draws }
+
+/// How many DOM edits have been written.
+pub fn Root.edits(r: Root) -> u64 { r.ui.core.out.edits }
+
+/// Runs the handlers for `event` on the `nth` element whose text is `text`, the innermost where
+/// several share it, and on the elements around it, then updates the page. Says whether there was such an element with a handler.
+pub fn Root.fire(mut r: Root, event: str, text: str, move e: Event, nth: u64 = 0) -> bool {
+    let left = nth
+    let name = r.ui.core.intern(event)
+    let .Some((cell, slot)) = find_by_text(r.ui.core, 0, 0, r.ui.core.slot_count(0), name, text, mut left) else { return false }
+    let flags = run_handlers(mut r.ui, cell, slot, name, move e, false)
+    flush(mut r.ui)
+    flags & 4 != 0
+}
+
+pub fn Root.click(mut r: Root, text: str) -> bool { r.fire("click", text, Event {}) }
+
+/// Hands a message from the host page to every `on_message(name)`, then updates the page.
+pub fn Root.message(mut r: Root, name: str, payload: str) {
+    run_message(mut r.ui, name, payload)
+    flush(mut r.ui)
+}
+
+priv fn find_by_text(c: Core, cell: u32, from: u32, end: u32, event: u32, text: str, mut left: u64) -> Option<(u32, u32)> {
+    let i = cell.to_u64()
+    for n in from..end {
+        let s = c.slot(i, n)
+        if s.kind == .Child {
+            let hit = find_by_text(c, s.dom, 0, c.slot_count(s.dom.to_u64()), event, text, mut left)
+            if hit is .Some(_) { return hit }
+        } else if s.kind == .Each {
+            for item in c.views[s.dom.to_u64()].cells {
+                let hit = find_by_text(c, item, 0, c.slot_count(item.to_u64()), event, text, mut left)
+                if hit is .Some(_) { return hit }
+            }
+        } else if s.kind == .On && s.name == event {
+            let own = ""
+            push_text(c, i, s.parent, mut own)
+            if own != text { continue }
+            let first: u64 = 0
+            let inner = find_by_text(c, cell, n + 1, s.parent + c.slot(i, s.parent).size, event, text, mut first)
+            if inner is .Some(_) { continue }
+            if left == 0 { return .Some((cell, s.parent)) }
+            left -= 1
+        }
+    }
+    .None
+}
+
+priv fn push_text(c: Core, i: u64, n: u32, mut out: str) {
+    for k in n..n + c.slot(i, n).size {
+        let s = c.slot(i, k)
+        match s.kind {
+            .Text => out.push(slot_text(c, i, k))
+            .Child => push_cell_text(c, s.dom, mut out)
+            .Each => { for item in c.views[s.dom.to_u64()].cells { push_cell_text(c, item, mut out) } }
+            _ => {}
+        }
+    }
+}
+
+priv fn push_cell_text(c: Core, cell: u32, mut out: str) {
+    let n: u32 = 0
+    while n < c.slot_count(cell.to_u64()) {
+        push_text(c, cell.to_u64(), n, mut out)
+        n += c.slot(cell.to_u64(), n).size
+    }
+}
+
+priv fn slot_text(c: Core, i: u64, n: u32) -> str { text_of(c.slot_bytes(i, n)) }
+
+// ── Running handlers ────────────────────────────────────────────────────────────────────────
+
+/// Runs the handlers for `event` on an element and the ones around it. Flags: 1 prevent the
+/// browser's default, 2 stop, 4 something ran.
+priv fn run_handlers(mut ui: Ui, cell: u32, slot: u32, name: u32, move e: Event, only_here: bool) -> u32 {
+    // Collected first: all of them see the page as it was when the event happened.
+    let todo: Vec<(u32, u32)> = []
+    let c = cell
+    let n = slot
+    loop {
+        let i = c.to_u64()
+        let k = n + 1
+        let end = ui.core.after_head(i, k)
+        while k < end {
+            let s = ui.core.slot(i, k)
+            if s.kind == .On && s.name == name { todo.push((c, k)) }
+            k += 1
+        }
+        if only_here { break () }
+        n = ui.core.slot(i, n).parent
+        while n == NONE && ui.core.cells[c.to_u64()].parent != NONE {
+            let at = ui.core.holder_slot(c)
+            c = ui.core.cells[c.to_u64()].parent
+            n = ui.core.slot(c.to_u64(), at).parent
+        }
+        if n == NONE { break () }
+        continue()
+    }
+    ui.core.payload = move e
+    ui.core.flags = 0
+    for (c, k) in todo {
+        ui.core.flags = ui.core.flags | 4
+        replay(mut ui, c, k, NONE, .Nothing, 0, 0)
+        if ui.core.flags & 2 != 0 { break }
+    }
+    ui.core.flags
+}
+
+priv fn run_message(mut ui: Ui, name: str, payload: str) {
+    ui.core.payload = Event { value: payload.clone() }
+    let todo: Vec<(u32, u32)> = []
+    for m in ui.core.messages { if m.name == name && ui.core.current(m.cell, m.epoch) { todo.push((m.cell, m.hook)) } }
+    for (cell, hook) in todo { replay(mut ui, cell, NONE, hook, .Nothing, 0, 0) }
+}
+
+// ── HTML ────────────────────────────────────────────────────────────────────────────────────
+
+priv fn push_cell(c: Core, cell: u32, mut out: str) {
+    let n: u32 = 0
+    while n < c.slot_count(cell.to_u64()) {
+        push_slot(c, cell.to_u64(), n, mut out)
+        n += c.slot(cell.to_u64(), n).size
+    }
+}
+
+priv fn push_slot(c: Core, i: u64, n: u32, mut out: str) {
+    let s = c.slot(i, n)
+    match s.kind {
+        .Text => push_escaped(slot_text(c, i, n), mut out)
+        .Child => push_cell(c, s.dom, mut out)
+        .Each => { for item in c.views[s.dom.to_u64()].cells { push_cell(c, item, mut out) } }
+        .Attr => {
+            let name = c.names.text(s.name)
+            out.push(" ")
+            out.push(name)
+            if name == "disabled" || name == "checked" || name == "hidden" { return }
+            out.push("=\"")
+            push_escaped(slot_text(c, i, n), mut out)
+            out.push("\"")
+        }
+        .On => {}
+        .Element | .Svg => {
+            let tag = c.names.text(s.name)
+            out.push("<")
+            out.push(tag)
+            let end = n + s.size
+            let k = n + 1
+            while k < end && (c.slot(i, k).kind == .Attr || c.slot(i, k).kind == .On) { push_slot(c, i, k, mut out); k += 1 }
+            out.push(">")
+            if tag == "input" || tag == "br" || tag == "hr" || tag == "img" { return }
+            while k < end { push_slot(c, i, k, mut out); k += c.slot(i, k).size }
+            out.push("</")
+            out.push(tag)
+            out.push(">")
+        }
+    }
+}
+
+priv fn push_escaped(s: str, mut out: str) {
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let safe = match s.byte(i) {
+            '&' => "&amp;"
+            '<' => "&lt;"
+            '>' => "&gt;"
+            '"' => "&quot;"
+            _ => ""
+        }
+        if safe.len() > 0 {
+            out.push(s[from..i])
+            out.push(safe)
+            from = i + 1
+        }
+    }
+    out.push(s[from..s.len()])
+}
+
+/// Throws away the edits written so far, for a root that has no browser to send them to.
+pub fn Root.flush_edits(mut r: Root) { r.ui.core.out.clear() }

@@ -1,0 +1,324 @@
+namespace varney
+
+/// One `use_*` call of a component.
+struct Hook {
+    /// The signal or list it made, or NONE.
+    made: u32 = NONE
+    is_list: bool = false
+    unmount: bool = false
+    deps: Vec<u8> = []
+    /// Kept by `use_memo`.
+    value: Vec<u8> = []
+}
+
+/// A value and who read it. Values are kept packed, so any `@derive(bind.Pack)` type fits and
+/// "did it change?" is a comparison of bytes.
+struct Sig {
+    gen: u32 = 0
+    alive: bool = false
+    value: Vec<u8> = []
+    /// What the page still shows, while `value` is newer.
+    shown: Option<Vec<u8>> = .None
+    readers: Vec<Reader> = []
+    /// Components that asked whether it equals one particular value. An open hash table by that
+    /// value's hash; `cell` is NONE where it is empty.
+    asks: Vec<Ask> = []
+    ask_count: u64 = 0
+}
+
+/// Counts only while the component's current draw is `epoch`.
+@derive(Copy) struct Reader { cell: u32, epoch: u32 }
+@derive(Copy) struct Ask { id: u64, cell: u32, epoch: u32 }
+
+/// A value that knows who read it. Reading it in a component subscribes that component, wherever
+/// it is on the page. It is a small handle, so it can be passed down in props.
+@derive(Copy, Eq, bind.Pack) pub struct Signal<T> { id: u32, gen: u32 }
+
+/// A signal together with the value this draw saw, as with React's `useState`. `value` does not
+/// change under a running handler.
+@derive(Copy) pub struct State<T> { pub signal: Signal<T>, pub value: T }
+
+/// State as in React: the component runs again when it changes.
+pub fn Ui.use_state<T: bind.Pack>(mut ui: Ui, move init: T) -> State<T> {
+    let signal = ui.use_signal(move init)
+    State { signal, value: signal.get(mut ui) }
+}
+
+/// State as in Meteor: only the components that read it with [[Signal.get]] run again, and the
+/// one that owns it is not among them unless it reads it too.
+pub fn Ui.use_signal<T: bind.Pack>(mut ui: Ui, move init: T) -> Signal<T> {
+    let h = ui.core.next_hook()
+    let b = ui.core.body_of(h.cell.to_u64())
+    let k = h.hook.to_u64()
+    if k == ui.core.bodies[b].hooks.len() {
+        let gen = ui.core.next()
+        let sig = Sig { gen, alive: true, value: pack(init) }
+        let id = if ui.core.free_signals.try_pop() is .Some(old) { ui.core.signals[old.to_u64()] = move sig; old } else {
+            ui.core.signals.push(move sig)
+            (ui.core.signals.len() - 1).to_u32()
+        }
+        ui.core.add_hook(h, Hook { made: id })
+    }
+    let id = ui.core.bodies[b].hooks[k].made
+    Signal { id, gen: ui.core.signals[id.to_u64()].gen }
+}
+
+/// The current value. In a component, also a promise to run again when it changes.
+pub fn Signal.get<T: bind.Pack>(s: Signal<T>, mut ui: Ui) -> T {
+    let i = s.id.to_u64()
+    // The component that made the signal has left the page.
+    assert ui.core.signals[i].alive && ui.core.signals[i].gen == s.gen
+    if ui.core.drawing() {
+        let me = ui.core.me()
+        ui.core.add_reader(i, me)
+    } else if ui.core.looking_back() && ui.core.signals[i].shown is .Some(old) {
+        return unpack<T>(old)
+    }
+    unpack<T>(ui.core.signals[i].value)
+}
+
+/// Whether the value equals `x`. The component runs again only when that answer changes, so out
+/// of a thousand rows asking "am I the selected one?", a new selection runs two.
+pub fn Signal.is<T: bind.Pack>(s: Signal<T>, mut ui: Ui, x: T) -> bool {
+    let i = s.id.to_u64()
+    assert ui.core.signals[i].alive && ui.core.signals[i].gen == s.gen
+    let want = std.mem.take(mut ui.core.scratch)
+    want.clear()
+    x.pack(mut want.items)
+    let yes = if ui.core.looking_back() && ui.core.signals[i].shown is .Some(old) {
+        old == want
+    } else {
+        ui.core.signals[i].value == want
+    }
+    if ui.core.drawing() {
+        let me = ui.core.me()
+        ui.core.add_ask(i, std.hash.wyhash(want, 0), me)
+    }
+    ui.core.scratch = move want
+    yes
+}
+
+/// Replaces the value. Only handlers and effects may do this. Readers run once, after all
+/// handlers of the event are done.
+pub fn Signal.set<T: bind.Pack>(s: Signal<T>, mut ui: Ui, move value: T) { ui.core.write(s.id, s.gen, pack(value)) }
+
+/// Changes the latest value in place: `count.update(mut ui) { mut n => n += 1 }`.
+pub fn Signal.update<T: bind.Pack>(s: Signal<T>, mut ui: Ui, f: (mut T) -> ()) {
+    let i = s.id.to_u64()
+    if !ui.core.signals[i].alive || ui.core.signals[i].gen != s.gen { return }
+    let value = unpack<T>(ui.core.signals[i].value)
+    f(mut value)
+    ui.core.write(s.id, s.gen, pack(value))
+}
+
+pub fn State.set<T: bind.Pack>(s: State<T>, mut ui: Ui, move value: T) { s.signal.set(mut ui, move value) }
+pub fn State.update<T: bind.Pack>(s: State<T>, mut ui: Ui, f: (mut T) -> ()) { s.signal.update(mut ui, f) }
+
+/// Runs `f` once, after the component first appears on the page.
+pub fn Ui.use_mount(mut ui: Ui, f: (mut Ui) -> ()) { ui.use_effect(0u64, f) }
+
+/// Runs `f` after the page has been updated, the first time and whenever `deps` changed.
+pub fn Ui.use_effect<D: bind.Pack>(mut ui: Ui, deps: D, f: (mut Ui) -> ()) {
+    let h = ui.core.next_hook()
+    if ui.core.drawing() {
+        if ui.core.deps_changed(h, pack(deps)) { ui.core.effects.push(h) }
+        return
+    }
+    if ui.core.reached(h) { f(mut ui); ui.core.run.phase = .Replay }
+}
+
+/// Runs `f` when the component leaves the page, with the values it last showed.
+pub fn Ui.use_unmount(mut ui: Ui, f: (mut Ui) -> ()) {
+    let h = ui.core.next_hook()
+    if ui.core.drawing() {
+        let b = ui.core.body_of(h.cell.to_u64())
+        if h.hook.to_u64() == ui.core.bodies[b].hooks.len() { ui.core.add_hook(h, Hook { unmount: true }) }
+        return
+    }
+    if ui.core.reached(h) { f(mut ui); ui.core.run.phase = .Replay }
+}
+
+/// Keeps the result of `f` until `deps` change.
+pub fn Ui.use_memo<D: bind.Pack, T: bind.Pack>(mut ui: Ui, deps: D, f: () -> T) -> T {
+    let h = ui.core.next_hook()
+    let k = h.hook.to_u64()
+    let changed = ui.core.drawing() && ui.core.deps_changed(h, pack(deps))
+    let b = ui.core.body_of(h.cell.to_u64())
+    if changed {
+        let value = f()
+        ui.core.bodies[b].hooks[k].value = pack(value)
+        return move value
+    }
+    unpack<T>(ui.core.bodies[b].hooks[k].value)
+}
+
+/// Handles a message the host page sent with `app.send(name, payload)`: timers, fetches, sockets.
+pub fn Ui.on_message(mut ui: Ui, name: str, f: (mut Ui, str) -> ()) {
+    let h = ui.core.next_hook()
+    if ui.core.drawing() {
+        let b = ui.core.body_of(h.cell.to_u64())
+        if h.hook.to_u64() == ui.core.bodies[b].hooks.len() { ui.core.add_hook(h, Hook {}) }
+        let me = ui.core.me()
+        if ui.core.messages.len() >= 64 && ui.core.messages.len().popcount() == 1 { ui.core.sweep_messages() }
+        ui.core.messages.push(Listener { name: name.clone(), cell: me.cell, epoch: me.epoch, hook: h.hook })
+        return
+    }
+    if ui.core.reached(h) {
+        let value = ui.core.payload.value.clone()
+        f(mut ui, value)
+        ui.core.run.phase = .Replay
+    }
+}
+
+// ── Behind the hooks ────────────────────────────────────────────────────────────────────────
+
+fn Core.next_hook(mut c: Core) -> HookRef {
+    assert c.drawing() || c.run.phase == .Replay
+    // Hooks go at the top of a component, outside its elements. A replay may skip elements.
+    assert c.run.depth == 0 && c.open.len() == c.run.open
+    let h = HookRef { cell: c.run.cell, gen: c.cells[c.run.cell.to_u64()].gen, hook: c.run.hook }
+    c.run.hook += 1
+    h
+}
+
+fn Core.add_hook(mut c: Core, h: HookRef, move hook: Hook) {
+    // A new hook in a later draw means one was called conditionally.
+    assert !c.cells[h.cell.to_u64()].settled
+    let b = c.body_of(h.cell.to_u64())
+    c.bodies[b].hooks.push(move hook)
+}
+
+/// While replaying: whether this is the hook to run now.
+fn Core.reached(mut c: Core, h: HookRef) -> bool {
+    if c.run.target_hook != h.hook { return false }
+    c.run.target_hook = NONE
+    c.run.phase = .Handler
+    true
+}
+
+fn Core.deps_changed(mut c: Core, h: HookRef, move deps: Vec<u8>) -> bool {
+    let b = c.body_of(h.cell.to_u64())
+    let k = h.hook.to_u64()
+    if k == c.bodies[b].hooks.len() {
+        c.add_hook(h, Hook { deps: move deps })
+        return true
+    }
+    if c.bodies[b].hooks[k].deps == deps { return false }
+    c.bodies[b].hooks[k].deps = move deps
+    true
+}
+
+@inline fn Core.me(c: Core) -> Reader { Reader { cell: c.run.cell, epoch: c.cells[c.run.cell.to_u64()].epoch } }
+
+@inline fn Core.current(c: Core, cell: u32, epoch: u32) -> bool {
+    c.cells[cell.to_u64()].epoch == epoch && c.cells[cell.to_u64()].alive
+}
+
+fn Core.add_reader(mut c: Core, i: u64, me: Reader) {
+    let n = c.signals[i].readers.len()
+    // Reading twice in one draw is common; the last entry shows it.
+    if n > 0 && c.signals[i].readers[n - 1].cell == me.cell { c.signals[i].readers[n - 1] = me; return }
+    // Entries from older draws pile up under a value that never changes.
+    if n >= 32 && n.popcount() == 1 {
+        let all = std.mem.take(mut c.signals[i].readers)
+        c.signals[i].readers = [r for r in all if c.current(r.cell, r.epoch)]
+    }
+    c.signals[i].readers.push(me)
+}
+
+/// Remembers who asked about a value. Entries of older draws stay until the table is full and are
+/// left out when it grows.
+fn Core.add_ask(mut c: Core, i: u64, id: u64, me: Reader) {
+    if (c.signals[i].ask_count + 1) * 4 > c.signals[i].asks.len() * 3 { c.grow_asks(i) }
+    let mask = c.signals[i].asks.len() - 1
+    let at = id & mask
+    loop {
+        let a = c.signals[i].asks[at]
+        if a.cell == NONE { c.signals[i].ask_count += 1; break () }
+        if a.id == id && (a.cell == me.cell || !c.current(a.cell, a.epoch)) { break () }
+        at = (at + 1) & mask
+        continue()
+    }
+    c.signals[i].asks[at] = Ask { id, cell: me.cell, epoch: me.epoch }
+}
+
+fn Core.grow_asks(mut c: Core, i: u64) {
+    let old = std.mem.take(mut c.signals[i].asks)
+    let live: u64 = 0
+    for a in old { if a.cell != NONE && c.current(a.cell, a.epoch) { live += 1 } }
+    let size: u64 = 16
+    while size < live * 4 { size *= 2 }
+    let new: Vec<Ask> = Vec.filled(size, Ask { id: 0, cell: NONE, epoch: 0 })
+    for a in old {
+        if a.cell == NONE || !c.current(a.cell, a.epoch) { continue }
+        let at = a.id & (size - 1)
+        while new[at].cell != NONE { at = (at + 1) & (size - 1) }
+        new[at] = a
+    }
+    c.signals[i].asks = move new
+    c.signals[i].ask_count = live
+}
+
+fn Core.wake_asks(mut c: Core, i: u64, id: u64) {
+    let size = c.signals[i].asks.len()
+    if size == 0 { return }
+    let at = id & (size - 1)
+    while c.signals[i].asks[at].cell != NONE {
+        let a = c.signals[i].asks[at]
+        if a.id == id && c.current(a.cell, a.epoch) { c.mark(a.cell) }
+        at = (at + 1) & (size - 1)
+    }
+}
+
+/// Everyone woken runs again and subscribes anew, so the list itself can go.
+fn Core.wake(mut c: Core, readers: Vec<Reader>) { for r in readers { if c.current(r.cell, r.epoch) { c.mark(r.cell) } } }
+
+fn Core.write(mut c: Core, id: u32, gen: u32, move bytes: Vec<u8>) {
+    // Writing while drawing would loop: do it in a handler or an effect.
+    assert c.run.phase == .Handler
+    let i = id.to_u64()
+    if !c.signals[i].alive || c.signals[i].gen != gen || c.signals[i].value == bytes { return }
+    let old = std.mem.replace(mut c.signals[i].value, move bytes)
+    let readers = std.mem.take(mut c.signals[i].readers)
+    c.wake(readers)
+    if c.signals[i].ask_count > 0 {
+        c.wake_asks(i, std.hash.wyhash(old, 0))
+        c.wake_asks(i, std.hash.wyhash(c.signals[i].value, 0))
+    }
+    if c.signals[i].shown is .None {
+        c.signals[i].shown = .Some(move old)
+        c.written.push(id)
+    }
+}
+
+/// While replaying to reach a handler or effect, reads give what the page shows. A list that asks
+/// for its items is the other way round: the component was just drawn with the new values.
+@inline fn Core.looking_back(c: Core) -> bool { c.run.phase == .Replay && c.run.job == .Nothing }
+
+/// The page is up to date: forget what it used to show.
+fn Core.settle(mut c: Core) {
+    let written = std.mem.take(mut c.written)
+    for i in written { c.signals[i.to_u64()].shown = .None }
+    let lists = std.mem.take(mut c.written_lists)
+    for l in lists { c.lists[l.to_u64()].settle() }
+}
+
+fn Core.sweep_messages(mut c: Core) {
+    let all = std.mem.take(mut c.messages)
+    for m in move all { if c.current(m.cell, m.epoch) { c.messages.push(move m) } }
+}
+
+/// Lets go of what a component's hooks made.
+fn Core.drop_hooks(mut c: Core, body: u64) {
+    let hooks = std.mem.take(mut c.bodies[body].hooks)
+    for h in hooks {
+        if h.made == NONE { continue }
+        if h.is_list {
+            c.lists[h.made.to_u64()] = ListData {}
+            c.free_lists.push(h.made)
+        } else {
+            c.signals[h.made.to_u64()] = Sig {}
+            c.free_signals.push(h.made)
+        }
+    }
+}

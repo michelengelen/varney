@@ -1,0 +1,333 @@
+namespace fuzz
+
+@derive(bind.Pack, Eq) pub struct Item { id: u64, kind: u64, kids: Vec<Item> }
+
+@overflow(wrap) fn roll(mut seed: u64, n: u64) -> u64 {
+    seed = std.hash.mix64(seed + 0x9e37_79b9_7f4a_7c15)
+    seed % n
+}
+
+fn grow(mut seed: u64, mut next: u64, depth: u64) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for _i in 0..roll(mut seed, 5) {
+        next += 1
+        let id = next
+        let kids = if depth == 0 { [] } else { grow(mut seed, mut next, depth - 1) }
+        out.push(Item { id, kind: roll(mut seed, 11), kids })
+    }
+    out
+}
+
+fn change(mut seed: u64, mut next: u64, mut items: Vec<Item>) {
+    for i in 0..items.len() { if roll(mut seed, 3) == 0 { change(mut seed, mut next, mut items[i].kids) } }
+    if items.len() > 1 {
+        for _i in 0..roll(mut seed, 4) {
+            let a = roll(mut seed, items.len())
+            let b = roll(mut seed, items.len())
+            items.swap(a, b)
+        }
+    }
+    if roll(mut seed, 3) == 0 {
+        let drop = roll(mut seed, items.len() + 1)
+        let k: u64 = 0
+        items.retain { _ => { k += 1; k - 1 != drop } }
+    }
+    if roll(mut seed, 12) == 0 { items.clear() }
+    if roll(mut seed, 2) == 0 && items.len() < 12 {
+        for item in move grow(mut seed, mut next, 1) { items.insert(roll(mut seed, items.len() + 1), move item) ?? () }
+    }
+}
+
+@derive(bind.Pack) pub struct App {}
+impl varney.Component for App {
+    fn name() -> str { "App" }
+    fn draw(_a: App, mut ui: varney.Ui) {
+        let items = ui.use_state<Vec<Item>>([])
+        let next = ui.use_signal(0u64)
+        let hit = ui.use_signal("")
+        let picked = ui.use_signal(0u64)
+        ui.on_message("step") { mut ui, seed =>
+            let seed = std.num.parse_u64(seed) ?? 0
+            let n = next.get(mut ui)
+            items.update(mut ui) { mut list => change(mut seed, mut n, mut list) }
+            next.set(mut ui, n)
+            picked.set(mut ui, roll(mut seed, n + 1))
+        }
+        ui.el("main") { mut ui =>
+            ui.p("before")
+            ui.put(Items { items: items.value.clone(), hit, picked })
+            ui.p("between")
+            ui.el("b") { mut ui => ui.put(Hit { hit }) }
+            ui.put(Lists { hit, picked, beat: items.value.len() % 3 })
+            ui.text("after")
+        }
+    }
+}
+
+/// Clicks land here, so the test can check that the right handler ran.
+@derive(bind.Pack) pub struct Hit { hit: varney.Signal<str> }
+impl varney.Component for Hit {
+    fn name() -> str { "Hit" }
+    fn draw(h: Hit, mut ui: varney.Ui) { ui.leaf("i", h.hit.get(mut ui), id: "hit") }
+}
+
+@derive(bind.Pack) pub struct Items { items: Vec<Item>, hit: varney.Signal<str>, picked: varney.Signal<u64> }
+impl varney.Component for Items {
+    fn name() -> str { "Items" }
+    fn draw(c: Items, mut ui: varney.Ui) { draw_items(mut ui, c.items, c.hit, c.picked) }
+}
+
+fn draw_items(mut ui: varney.Ui, items: Vec<Item>, hit: varney.Signal<str>, picked: varney.Signal<u64>) {
+    for item in items {
+        let id = item.id
+        match item.kind {
+            0 => ui.text("t$id")
+            1 => if ui.begin("div", key: id, class: "c${id % 3}") {
+                ui.attr("data-id", "$id")
+                ui.on_click { mut ui => hit.set(mut ui, "$id"); ui.stop_propagation() }
+                draw_items(mut ui, item.kids, hit, picked)
+                ui.end()
+            }
+            2 | 3 => ui.put(Box { item: item.clone(), hit, picked }, key: id)
+            4 => ui.put(Nothing {})
+            5 => if ui.begin("b") {
+                if id % 2 == 0 { ui.attr("title", "$id") }
+                if id % 5 == 0 { ui.attr("class", "five") }
+                draw_items(mut ui, item.kids, hit, picked)
+                ui.end()
+            }
+            // Nodes without a key around the ones that move, clicked through a path.
+            6 => if ui.begin("section") {
+                ui.span("first ")
+                if ui.begin("p") { draw_items(mut ui, item.kids, hit, picked); ui.end() }
+                ui.el("em") { mut ui => ui.el("u") { mut ui =>
+                    ui.attr("title", "deep")
+                    ui.attr("data-id", "$id")
+                    ui.on_click { mut ui => hit.set(mut ui, "$id"); ui.stop_propagation() }
+                    ui.text("u$id")
+                } }
+                if id % 2 == 0 { ui.span("last") }
+                ui.end()
+            }
+            7 => ui.el("svg") { mut ui => ui.el("g") { mut ui => for k in item.kids { if ui.begin("circle", key: k.id) { ui.attr("r", "${k.id}"); ui.end() } } } }
+            // The same slots nested in two ways: these must not share a template.
+            8 => ui.el("h3", key: id) { mut ui =>
+                ui.el("b") { mut ui => ui.text("a"); if id % 2 == 0 { ui.text("x$id") } }
+                if id % 2 == 1 { ui.text("x$id") }
+            }
+            // Too deep and too wide for a short path into a clone.
+            9 => ui.el("nav", key: id) { mut ui =>
+                for k in 0..18u64 { ui.span("${k + id % 2}") }
+                ui.el("a") { mut ui => ui.el("a") { mut ui => ui.el("a") { mut ui => ui.el("a") { mut ui => ui.el("a") { mut ui => ui.el("a") { mut ui =>
+                    ui.el("a") { mut ui => ui.attr("title", "$id"); ui.text("deep $id") }
+                } } } } } }
+            }
+            _ => ui.input(value: "v$id") { mut ui, v => hit.set(mut ui, v.clone()) }
+        }
+    }
+}
+
+@derive(bind.Pack) pub struct Nothing {}
+impl varney.Component for Nothing {
+    fn name() -> str { "Nothing" }
+    fn draw(_n: Nothing, mut ui: varney.Ui) { ui.use_mount() { _ => } }
+}
+
+/// Zero to three outermost nodes, changed by its own state as well as from outside.
+@derive(bind.Pack) pub struct Box { item: Item, hit: varney.Signal<str>, picked: varney.Signal<u64> }
+impl varney.Component for Box {
+    fn name() -> str { "Box" }
+    fn draw(b: Box, mut ui: varney.Ui) {
+        let id = b.item.id
+        // Remembers the id it was born with. It must never meet another one.
+        let born = ui.use_state(id)
+        let shape = ui.use_state(id % 4)
+        if shape.value != 0 {
+            ui.el("i", class: if b.picked.is(mut ui, id) { "picked" } else { "" }) { mut ui =>
+                ui.attr("data-id", "$id")
+                ui.on_click { mut ui =>
+                    b.hit.set(mut ui, "$id")
+                    shape.update(mut ui) { mut s => s = (s + 1) % 4 }
+                    ui.stop_propagation()
+                }
+                ui.el("u") { mut ui => ui.text("${born.value}=$id") }
+            }
+        }
+        if shape.value > 1 { draw_items(mut ui, b.item.kids, b.hit, b.picked) }
+        if shape.value == 3 { ui.span("end") }
+    }
+}
+
+// ── Lists that know what changed ────────────────────────────────────────────────────────────
+
+@derive(bind.Pack, Eq) pub struct Entry { id: u64, kind: u64, n: u64 }
+
+fn entry(mut seed: u64, mut next: u64) -> Entry {
+    next += 1
+    Entry { id: next, kind: roll(mut seed, 10), n: roll(mut seed, 50) }
+}
+
+fn some(mut seed: u64, mut next: u64, most: u64) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for _i in 0..roll(mut seed, most) { out.push(entry(mut seed, mut next)) }
+    out
+}
+
+fn stir_list(mut ui: varney.Ui, list: varney.List<Entry>, mut seed: u64, mut next: u64) {
+    let n = list.len(mut ui)
+    let a = roll(mut seed, n + 1)
+    let b = roll(mut seed, n + 1)
+    match roll(mut seed, 18) {
+        0 => { list.push(mut ui, entry(mut seed, mut next)) }
+        1 | 2 => list.append(mut ui, some(mut seed, mut next, 6))
+        3 | 4 => { list.insert(mut ui, a, entry(mut seed, mut next)) }
+        5 | 6 => list.remove(mut ui, a)
+        7 => if list.at(ui, b) is .Some(item) { item.remove(mut ui) }
+        8 => { let d = roll(mut seed, 4) + 1; list.retain(mut ui) { x => x.id % d != 0 || x.n > 30 } }
+        9 | 10 => list.swap(mut ui, a, b)
+        11 => list.reverse(mut ui)
+        12 => list.sort_by(mut ui) { x, y => x.n.cmp(y.n) }
+        13 | 14 => list.update(mut ui, a) { mut x => x.n += 1 }
+        15 => if list.at(ui, b) is .Some(item) { let kind = roll(mut seed, 10); item.update(mut ui) { mut x => x.kind = kind } }
+        16 => if roll(mut seed, 4) == 0 { list.clear(mut ui) }
+        _ => if roll(mut seed, 3) == 0 { list.set(mut ui, some(mut seed, mut next, 30)) }
+    }
+}
+
+@derive(bind.Pack) pub struct Lists { hit: varney.Signal<str>, picked: varney.Signal<u64>, beat: u64 }
+impl varney.Component for Lists {
+    fn name() -> str { "Lists" }
+    fn draw(c: Lists, mut ui: varney.Ui) {
+        let list = ui.use_list<Entry>([])
+        let mark = ui.use_state(0u64)
+        let show = ui.use_state(3u64)
+        let next = ui.use_signal(100000u64)
+        let part = ui.use_state((0u32, 3u32))
+        ui.on_message("step") { mut ui, seed =>
+            let seed = std.hash.mix64(std.num.parse_u64(seed) ?? 0)
+            let n = next.get(mut ui)
+            for _i in 0..roll(mut seed, 5) { stir_list(mut ui, list, mut seed, mut n) }
+            assert list.get(mut ui).len() == list.len(mut ui)
+            if roll(mut seed, 6) == 0 { mark.set(mut ui, roll(mut seed, 3)) }
+            if roll(mut seed, 3) == 0 { part.set(mut ui, (roll(mut seed, 20).to_u32(), roll(mut seed, 14).to_u32())) }
+            if roll(mut seed, 8) == 0 { show.set(mut ui, roll(mut seed, 4)) }
+            next.set(mut ui, n)
+        }
+        if c.beat == 1 { ui.span("beat") }
+        // Alone in its element, among other nodes, and outermost.
+        if show.value != 0 { ui.ul() { mut ui => ui.attr("title", "all"); ui.each(list) { item => Thing { item, mark: mark.value, hit: c.hit, picked: c.picked } } } }
+        ui.el("ol") { mut ui =>
+            ui.attr("title", "all")
+            ui.text("head")
+            ui.each(list) { item => Thing { item, mark: mark.value, hit: c.hit, picked: c.picked } }
+            if mark.value > 0 { ui.span("mid") }
+            if show.value > 1 { ui.each(list) { item => Short { item } } }
+            ui.el("em") { mut ui => ui.text("foot") }
+        }
+        ui.div(id: "part") { mut ui =>
+            ui.attr("title", "${part.value.0} ${part.value.1}")
+            ui.each_in(list, part.value.0, part.value.1) { item => Thing { item, mark: mark.value, hit: c.hit, picked: c.picked } }
+            if show.value == 1 { ui.text("end") }
+        }
+        if show.value > 2 { ui.each(list) { item => Short { item } } }
+        ui.put(All { list, mark: mark.value })
+    }
+}
+
+/// The list as text, for the test to compare with what is shown.
+@derive(bind.Pack) pub struct All { list: varney.List<Entry>, mark: u64 }
+impl varney.Component for All {
+    fn name() -> str { "All" }
+    fn draw(c: All, mut ui: varney.Ui) {
+        let out = ""
+        for x in c.list.get(mut ui) { out.push(if x.kind != 0 { "${x.id}:${x.n}:${c.mark} " } else { "- " }) }
+        ui.leaf("pre", out, id: "list")
+        ui.leaf("code", "${c.list.len(mut ui)}")
+    }
+}
+
+/// Always one element of one shape.
+@derive(bind.Pack) pub struct Short { item: varney.Item<Entry> }
+impl varney.Component for Short {
+    fn name() -> str { "Short" }
+    fn draw(c: Short, mut ui: varney.Ui) { ui.leaf("s", "${c.item.get(mut ui).n}") }
+}
+
+@derive(bind.Pack) pub struct Leaf { n: u64 }
+impl varney.Component for Leaf {
+    fn name() -> str { "Leaf" }
+    fn draw(c: Leaf, mut ui: varney.Ui) { if c.n % 3 != 0 { ui.leaf("q", "${c.n}") }; if c.n % 5 == 0 { ui.text("five") } }
+}
+
+/// A list inside a list.
+@derive(bind.Pack) pub struct Sub { hit: varney.Signal<str> }
+impl varney.Component for Sub {
+    fn name() -> str { "Sub" }
+    fn draw(c: Sub, mut ui: varney.Ui) {
+        let list = ui.use_list<Entry>([Entry { id: 1, kind: 0, n: 1 }, Entry { id: 2, kind: 1, n: 2 }])
+        ui.each(list) { item => Short { item } }
+        ui.el("tt") { mut ui =>
+            ui.attr("data-id", "sub")
+            ui.on_click { mut ui =>
+                let seed = list.get(mut ui).len() * 77
+                let n = 5u64
+                for _i in 0..3u64 { stir_list(mut ui, list, mut seed, mut n) }
+                c.hit.set(mut ui, "sub")
+                ui.stop_propagation()
+            }
+        }
+    }
+}
+
+@derive(bind.Pack) pub struct Thing { item: varney.Item<Entry>, mark: u64, hit: varney.Signal<str>, picked: varney.Signal<u64> }
+impl varney.Component for Thing {
+    fn name() -> str { "Thing" }
+    fn draw(c: Thing, mut ui: varney.Ui) {
+        let x = c.item.get(mut ui)
+        let id = x.id
+        let born = ui.use_state(id)
+        let v = "$id:${x.n}:${c.mark}"
+        match x.kind {
+            0 => {}
+            1 => if ui.begin("dfn", class: if c.picked.is(mut ui, id) { "picked" } else { "" }) {
+                ui.attr("data-v", v)
+                ui.leaf("u", "${born.value}=$id")
+                ui.el("a") { mut ui =>
+                    ui.attr("data-id", "$id")
+                    ui.on_click { mut ui => c.hit.set(mut ui, "$id"); c.picked.set(mut ui, id); c.item.update(mut ui) { mut x => x.n += 1 }; ui.stop_propagation() }
+                    ui.text("more")
+                }
+                ui.end()
+            }
+            // Children between nodes of its own, one of them sometimes empty.
+            2 => ui.el("dfn") { mut ui =>
+                ui.attr("data-v", v)
+                ui.put(Leaf { n: x.n })
+                ui.text("-")
+                ui.put(Leaf { n: x.n / 2 })
+                ui.el("b") { mut ui => ui.put(Leaf { n: id }) }
+                ui.el("a") { mut ui =>
+                    ui.attr("data-id", "$id")
+                    ui.on_click { mut ui => c.hit.set(mut ui, "$id"); c.item.remove(mut ui); ui.stop_propagation() }
+                    ui.text("cut")
+                }
+            }
+            3 => ui.el("dfn") { mut ui => ui.attr("data-v", v); ui.put(Sub { hit: c.hit }) }
+            // Several outermost nodes.
+            4 => { ui.text("t$id"); ui.el("dfn") { mut ui => ui.attr("data-v", v) }; ui.put(Leaf { n: x.n }) }
+            5 => { ui.put(Leaf { n: id }); ui.el("dfn") { mut ui => ui.attr("data-v", v); ui.input(value: "v${x.n}") { mut ui, t => c.hit.set(mut ui, t.clone()) } } }
+            6 => ui.el("dfn") { mut ui => ui.attr("data-v", v); for k in 0..x.n % 4 { ui.leaf("i", "$k", key: k) } }
+            7 => ui.el("dfn") { mut ui => ui.attr("data-v", v); ui.el("b") { mut ui => ui.text("a"); if x.n % 2 == 0 { ui.text("in") } }; if x.n % 2 == 1 { ui.text("out") } }
+            8 => ui.el("dfn") { mut ui => ui.attr("data-v", v); if x.n % 2 == 0 { ui.attr("title", "even") }; if x.n % 3 == 0 { ui.leaf("b", "three") } }
+            _ => ui.el("dfn") { mut ui => ui.attr("data-v", v); ui.el("svg") { mut ui => ui.el("g") { mut ui => ui.attr("id", "g$id"); ui.text("${x.n}") } } }
+        }
+    }
+}
+
+@export("varney")
+pub fn export(root: u64, op: u32, mut data: [u8]) -> u64 {
+    varney.serve(root, op, mut data, App {}) { mut c => c.add<Items>(); c.add<Hit>(); c.add<Box>(); c.add<Nothing>(); c.add<Lists>(); c.add<All>(); c.add<Thing>(); c.add<Short>(); c.add<Sub>(); c.add<Leaf>() }
+}
+
+@export("varney_html")
+pub fn page_html(root: u64, mut data: [u8]) -> u64 { varney.serve_html(root, mut data) }

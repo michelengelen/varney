@@ -1,0 +1,352 @@
+namespace varney
+
+/// No slot, no cell, no shape.
+const NONE: u32 = 0xffff_ffff
+/// Marks an element or component without a key.
+pub const NO_KEY: u64 = 0xffff_ffff_ffff_ffff
+
+/// `Svg` is an element in the SVG namespace, `Child` a component, `Each` a list of components.
+@derive(Copy, Eq, Show) enum SlotKind { Element, Svg, Attr, On, Text, Child, Each }
+
+/// One thing a component drew. A drawing is a flat list of these in reading order: an element,
+/// then its attributes and handlers, then its children.
+@derive(Copy) struct Slot {
+    kind: SlotKind
+    /// Interned tag, attribute or event; the component type for `Child` and `Each`.
+    name: u32
+    key: u64 = NO_KEY
+    /// Text, attribute value or packed props, as a range of the text next to the slots.
+    at: u32 = 0
+    len: u32 = 0
+    /// Slots from here to the end of this one's children.
+    size: u32 = 1
+    /// Slot of the element around this one.
+    parent: u32 = NONE
+    /// Id of the DOM node, or 0 while the browser has not been told one: only outermost and keyed
+    /// elements get an id up front, others are reached by walking. For `Child` the cell, for
+    /// `Each` the view. In a [[Shape]], 1 + the number of the varying value, or 0.
+    dom: u32 = 0
+}
+
+/// A component on the page. Plain data, side by side with the others, so a list of a thousand
+/// allocates nothing per row. What it drew is a [[Shape]] plus the values that vary, or, if its
+/// drawing does not fit a shape, a list of slots of its own in a [[Body]].
+@derive(Copy) struct Cell {
+    /// Different for every component ever made, so a handle to a dead one is noticed.
+    gen: u32
+    kind: u32
+    parent: u32
+    /// The list it belongs to, or NONE.
+    view: u32
+    /// Its slot in the parent, or place in the list, when last asked.
+    at: u32
+    depth: u32
+    /// Range of `Core.heap` with the packed props.
+    props: u32
+    props_len: u32
+    shape: u32 = NONE
+    /// First of its values in `Core.vals`, and how many.
+    vals: u32 = 0
+    val_count: u32 = 0
+    /// Its outermost DOM node, if it has a shape.
+    dom: u32 = 0
+    body: u32 = NONE
+    /// Number of the draw that is on the page. Subscriptions from older draws no longer count.
+    epoch: u32 = 0
+    hooks: u32 = 0
+    alive: bool = true
+    settled: bool = false
+    dirty: bool = false
+    svg: bool = false
+}
+
+/// The parts only some components need.
+struct Body { slots: Vec<Slot> = [], text: Vec<u8> = [], hooks: Vec<Hook> = [] }
+
+/// One varying value of a shaped component: a range of `Core.heap`, and for `Child` the cell.
+@derive(Copy) struct Val { at: u32, len: u32, child: u32 = NONE }
+
+@derive(Copy, Eq)
+enum Phase {
+    Idle,
+    /// Running a component and checking that it draws the shape it is expected to.
+    Guess,
+    /// Running it and noting everything, because there is no guess or it was wrong.
+    Draw,
+    /// Running it again to reach one closure. Nothing is drawn.
+    Replay,
+    /// Inside that closure. State may change; the page may not.
+    Handler,
+}
+
+/// What a replayed `each` has to do.
+@derive(Copy, Eq) enum Job { Nothing, Insert, Check }
+
+/// Where a run of a component stands. Set aside while a list draws its items.
+@derive(Copy) struct Run {
+    phase: Phase = .Idle
+    cell: u32 = 0
+    hook: u32 = 0
+    at: u32 = 0
+    /// Open elements of this run start here in `Core.open`. While guessing, a count will do.
+    open: u64 = 0
+    depth: u32 = 0
+    /// While replaying: the slot or hook to run.
+    target: u32 = NONE
+    target_hook: u32 = NONE
+    job: Job = .Nothing
+    job_from: u32 = 0
+    job_count: u32 = 0
+}
+
+/// Everything that lives on between calls from the browser.
+struct Core {
+    cells: Vec<Cell> = []
+    free: Vec<u32> = []
+    bodies: Vec<Body> = []
+    free_bodies: Vec<u32> = []
+    /// Props and varying text of all components. Only ever added to; [[Core.tidy]] squeezes it.
+    heap: Vec<u8> = []
+    vals: Vec<Val> = []
+    heap_limit: u64 = 262144
+    /// Source of `gen`, `epoch` and item numbers.
+    serial: u32 = 0
+
+    /// What has to be drawn again, by how deep it is: components at twice their depth, the lists
+    /// in them right after.
+    queue: Queue = Queue {}
+    /// Signals and lists written since the last flush.
+    written: Vec<u32> = []
+    written_lists: Vec<u32> = []
+    effects: Vec<HookRef> = []
+    messages: Vec<Listener> = []
+    signals: Vec<Sig> = []
+    free_signals: Vec<u32> = []
+    lists: Vec<ListData> = []
+    free_lists: Vec<u32> = []
+    views: Vec<View> = []
+    free_views: Vec<u32> = []
+
+    run: Run = Run {}
+    open: Vec<u32> = []
+    /// The drawing in progress, when it is noted in full.
+    slots: Vec<Slot> = []
+    text: Vec<u8> = []
+    /// The shape being checked against.
+    guess: u32 = NONE
+    heap_from: u64 = 0
+    vals_from: u64 = 0
+
+    shapes: Vec<Shape> = []
+    shape_ids: Index = Index {}
+    guesses: Vec<Guess> = []
+
+    payload: Event = Event {}
+    flags: u32 = 0
+    names: Names
+    out: Out
+    /// DOM id to the cell that drew it, and ids that can be used again.
+    owner: Vec<u32> = [NONE]
+    free_dom: Vec<u32> = []
+    table: Vec<u32> = []
+    places: Vec<u32> = []
+    scratch: Vec<u8> = []
+    /// Where the outermost nodes of the component being patched go.
+    host: u32 = 0
+    tail: u32 = 0
+    draws: u64 = 0
+}
+
+/// Per step the first and last of a chain of `nodes`, each with an id and the next node.
+struct Queue { nodes: Vec<(u32, u32)> = [], first: Vec<u32> = [], last: Vec<u32> = [] }
+
+fn Queue.add(mut q: Queue, step: u64, id: u32) {
+    while q.first.len() <= step { q.first.push(NONE); q.last.push(NONE) }
+    let n = q.nodes.len().to_u32()
+    q.nodes.push((id, NONE))
+    if q.first[step] == NONE { q.first[step] = n } else { q.nodes[q.last[step].to_u64()].1 = n }
+    q.last[step] = n
+}
+
+fn Queue.next(mut q: Queue, step: u64) -> Option<u32> {
+    if q.first[step] == NONE { return .None }
+    let (id, next) = q.nodes[q.first[step].to_u64()]
+    q.first[step] = next
+    .Some(id)
+}
+
+/// Per component type: the shape it drew last, and how many shapes it has come up with.
+@derive(Copy) struct Guess { shape: u32 = NONE, shapes: u32 = 0 }
+@derive(Copy) struct HookRef { cell: u32, gen: u32, hook: u32 }
+struct Listener { name: str, cell: u32, epoch: u32, hook: u32 }
+
+/// `len` bytes from `at` on.
+fn part(bytes: Vec<u8>, at: u32, len: u32) -> [u8] { bytes.view_of()[at.to_u64()..(at + len).to_u64()] }
+
+fn new_core() -> Core { Core { names: Names.new(), out: Out.new() } }
+
+@inline fn Core.next(mut c: Core) -> u32 {
+    c.serial += 1
+    c.serial
+}
+
+@inline fn Core.drawing(c: Core) -> bool { c.run.phase == .Guess || c.run.phase == .Draw }
+
+fn Core.live(c: Core, h: HookRef) -> bool {
+    c.cells[h.cell.to_u64()].alive && c.cells[h.cell.to_u64()].gen == h.gen
+}
+
+// ── Cells and what they drew ────────────────────────────────────────────────────────────────
+
+/// Makes a component whose props are `props_len` bytes of the heap from `props` on.
+fn Core.new_cell(mut c: Core, kind: u32, parent: u32, view: u32, at: u32, svg: bool, props: u32, props_len: u32) -> u32 {
+    let gen = c.next()
+    let depth = if parent == NONE { 0 } else { c.cells[parent.to_u64()].depth + 1 }
+    let cell = Cell { gen, kind, parent, view, at, depth, svg, props, props_len }
+    if c.free.try_pop() is .Some(i) {
+        c.cells[i.to_u64()] = cell
+        return i
+    }
+    c.cells.push(cell)
+    (c.cells.len() - 1).to_u32()
+}
+
+fn Core.body_of(mut c: Core, i: u64) -> u64 {
+    let b = c.cells[i].body
+    if b != NONE { return b.to_u64() }
+    if c.free_bodies.try_pop() is .Some(old) { b = old } else {
+        c.bodies.push(Body {})
+        b = (c.bodies.len() - 1).to_u32()
+    }
+    c.cells[i].body = b
+    b.to_u64()
+}
+
+/// Lets go of the body if nothing is left in it.
+fn Core.drop_body(mut c: Core, i: u64) {
+    let b = c.cells[i].body
+    if b == NONE || c.bodies[b.to_u64()].hooks.len() > 0 { return }
+    c.bodies[b.to_u64()] = Body {}
+    c.free_bodies.push(b)
+    c.cells[i].body = NONE
+}
+
+fn Core.slot_count(c: Core, i: u64) -> u32 {
+    let cell = c.cells[i]
+    if cell.shape != NONE { return c.shapes[cell.shape.to_u64()].slots.len().to_u32() }
+    if cell.body == NONE { return 0 }
+    c.bodies[cell.body.to_u64()].slots.len().to_u32()
+}
+
+/// Slot `n` of component `i`, however it is kept. Its text comes from [[Core.slot_bytes]].
+fn Core.slot(c: Core, i: u64, n: u32) -> Slot {
+    let cell = c.cells[i]
+    if cell.shape == NONE { return c.bodies[cell.body.to_u64()].slots[n.to_u64()] }
+    let s = c.shapes[cell.shape.to_u64()].slots[n.to_u64()]
+    let dom = if n == 0 { cell.dom } else if s.kind == .Child { c.vals[(cell.vals + s.dom - 1).to_u64()].child } else { 0 }
+    Slot { dom, ..s }
+}
+
+fn Core.slot_bytes(c: Core, i: u64, n: u32) -> [u8] {
+    let cell = c.cells[i]
+    if cell.shape == NONE {
+        let s = c.bodies[cell.body.to_u64()].slots[n.to_u64()]
+        return part(c.bodies[cell.body.to_u64()].text, s.at, s.len)
+    }
+    let s = c.shapes[cell.shape.to_u64()].slots[n.to_u64()]
+    if s.dom != 0 && s.dom <= cell.val_count {
+        let v = c.vals[(cell.vals + s.dom - 1).to_u64()]
+        return part(c.heap, v.at, v.len)
+    }
+    part(c.shapes[cell.shape.to_u64()].text, s.at, s.len)
+}
+
+/// The first slot of `i` from `from` on that is not an attribute or handler.
+fn Core.after_head(c: Core, i: u64, from: u32) -> u32 {
+    let at = from
+    let end = c.slot_count(i)
+    while at < end {
+        let kind = c.slot(i, at).kind
+        if kind != .Attr && kind != .On { break }
+        at += 1
+    }
+    at
+}
+
+// ── The update loop ─────────────────────────────────────────────────────────────────────────
+
+fn Core.mark(mut c: Core, i: u32) {
+    if c.cells[i.to_u64()].dirty || !c.cells[i.to_u64()].alive { return }
+    c.cells[i.to_u64()].dirty = true
+    c.queue.add(c.cells[i.to_u64()].depth.to_u64() * 2, i)
+}
+
+/// Runs component `i` again without drawing, up to the closure at slot `target` or hook `hook`.
+/// Blood cannot store a closure that captures variables, so this is how handlers and effects are
+/// found. The component sees the values it was drawn with.
+priv fn replay(mut ui: Ui, i: u32, target: u32, hook: u32, job: Job, from: u32, count: u32) {
+    let before = ui.core.run
+    ui.core.run = Run { phase: .Replay, cell: i, open: ui.core.open.len(), target, target_hook: hook, job, job_from: from, job_count: count }
+    let run = ui.components.kinds[ui.core.cells[i.to_u64()].kind.to_u64()].run
+    run(mut ui, i)
+    ui.core.run = before
+}
+
+/// Draws what is dirty, then runs effects, until nothing is left.
+priv fn flush(mut ui: Ui) {
+    let rounds: u64 = 0
+    while ui.core.queue.nodes.len() + ui.core.effects.len() + ui.core.written.len() + ui.core.written_lists.len() > 0 {
+        // An effect that changes its own dependencies every time would never settle.
+        assert rounds < 100
+        rounds += 1
+        // From the outside in. Drawing something can only add what is deeper, so nothing is drawn
+        // twice, and a component is always up to date before the lists and components in it.
+        let step: u64 = 0
+        while step < ui.core.queue.first.len() {
+            while ui.core.queue.next(step) is .Some(id) {
+                let k = id.to_u64()
+                if step % 2 == 1 {
+                    if ui.core.views[k].alive && ui.core.views[k].dirty && ui.core.cells[ui.core.views[k].owner.to_u64()].depth.to_u64() * 2 + 1 == step { update_view(mut ui, id) }
+                } else if ui.core.cells[k].dirty && ui.core.cells[k].alive && ui.core.cells[k].depth.to_u64() * 2 == step {
+                    redraw(mut ui, id)
+                }
+            }
+            step += 1
+        }
+        ui.core.queue.nodes.clear()
+        // Now the page shows the new values everywhere.
+        ui.core.settle()
+        let effects = std.mem.take(mut ui.core.effects)
+        for h in effects { if ui.core.live(h) { replay(mut ui, h.cell, NONE, h.hook, .Nothing, 0, 0) } }
+    }
+    if ui.core.heap.len() > ui.core.heap_limit { ui.core.tidy() }
+}
+
+/// Copies what is still in use to a new heap, in the order of the cells.
+fn Core.tidy(mut c: Core) {
+    let old = std.mem.take(mut c.heap)
+    let old_vals = std.mem.take(mut c.vals)
+    let heap: Vec<u8> = Vec.with_capacity(old.len() / 2)
+    let vals: Vec<Val> = Vec.with_capacity(old_vals.len() / 2)
+    for cell in mut c.cells {
+        if !cell.alive { continue }
+        let from = cell.props.to_u64()
+        cell.props = heap.len().to_u32()
+        heap.push_bytes(old.view_of()[from..from + cell.props_len.to_u64()])
+        if cell.shape == NONE { continue }
+        let first = cell.vals.to_u64()
+        cell.vals = vals.len().to_u32()
+        for k in first..first + cell.val_count.to_u64() { vals.push(moved(mut heap, old, old_vals[k])) }
+    }
+    for shape in mut c.shapes { for v in mut shape.now { v = moved(mut heap, old, v) } }
+    c.heap = move heap
+    c.vals = move vals
+    c.heap_limit = std.num.max(262144, c.heap.len() * 3)
+}
+
+priv fn moved(mut heap: Vec<u8>, old: Vec<u8>, v: Val) -> Val {
+    if v.len == NONE { return v }
+    let at = heap.len().to_u32()
+    heap.push_bytes(part(old, v.at, v.len))
+    Val { at, ..v }
+}
