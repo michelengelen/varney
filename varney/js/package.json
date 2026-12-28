@@ -1,5 +1,5 @@
 {
-  "name": "varney",
+  "name": "@varney/browser",
   "version": "0.4.0",
   "description": "The browser half of Varney, a UI library for the Blood programming language",
   "keywords": ["blood", "blood-lang", "ui", "webassembly", "wasm"],
@@ -10,5 +10,6 @@
   "author": "Michel Engelen",
   "type": "module",
   "exports": "./varney.js",
-  "files": ["varney.js"]
+  "files": ["varney.js"],
+  "publishConfig": { "access": "public" }
 }

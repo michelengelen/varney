@@ -35,7 +35,7 @@ Let the browser call your app by adding this to its `package.blood`:
 ffi: Ffi { symbols: ["varney"] }
 ```
 
-The browser half is one file, `varney/js/varney.js`. Copy it next to your page.
+For the browser half, run `npm install @varney/browser`, or copy the one file `varney/js/varney.js` next to your page.
 
 ## Coming from React
 
