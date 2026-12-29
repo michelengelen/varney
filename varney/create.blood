@@ -73,7 +73,7 @@ fn Core.write_copy(mut c: Core, shape: u32, id: u32, first: u64, count: u64) {
         let now = c.shapes[s].now[d]
         if c.shapes[s].slots[c.shapes[s].dyns[d].to_u64()].kind == .Child { continue }
         let bytes = part(c.heap, v.at, v.len)
-        if now.len == v.len && part(c.heap, now.at, now.len) == bytes { c.out.w(SAME); continue }
+        if now.len == v.len && same_bytes(part(c.heap, now.at, now.len), bytes) { c.out.w(SAME); continue }
         c.out.chars_of(bytes)
         c.shapes[s].now[d] = v
     }
@@ -127,7 +127,7 @@ fn Core.write_text(mut c: Core, i: u64, n: u32) {
         let v = c.vals[(cell.vals + s.dom - 1).to_u64()]
         c.out.chars_of(part(c.heap, v.at, v.len))
     } else {
-        c.out.chars_of(part(c.shapes[cell.shape.to_u64()].text, s.at, s.len))
+        c.out.chars_of(part(c.shape_text, s.at, s.len))
     }
 }
 
@@ -181,7 +181,7 @@ fn Core.copy_element(mut c: Core, b: u64, n: u32, end: u32, id: u32, hash: u64, 
             slots.push(Slot { at: from, key: NO_KEY, parent: if k == n { NONE } else { s.parent - n }, dom: 0, ..s })
         }
         c.shape_ids.add(hash, c.shapes.len().to_u32())
-        c.shapes.push(new_shape(slots, text))
+        c.add_shape(slots, text)
         c.out.op(OP_BUILD)
         c.out.w(id)
         write_tree(mut c.out, c.bodies[b].slots, c.bodies[b].text, n)
@@ -199,7 +199,7 @@ fn Core.copy_element(mut c: Core, b: u64, n: u32, end: u32, id: u32, hash: u64, 
         let bytes = part(c.bodies[b].text, s.at, s.len)
         let d = t.dom
         if d == 0 {
-            if part(c.shapes[known.to_u64()].text, t.at, t.len) == bytes { continue }
+            if part(c.shape_text, t.at, t.len) == bytes { continue }
             d = c.promote(k - n).to_u32() + 1
         }
         c.vary((d - 1).to_u64(), bytes)

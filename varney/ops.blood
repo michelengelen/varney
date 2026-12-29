@@ -68,18 +68,38 @@ fn Out.chars_of(mut o: Out, bytes: [u8]) {
     o.chars.push_bytes(bytes)
 }
 
+@overflow(wrap)
 priv fn utf16_len(bytes: [u8]) -> u32 {
-    // Mostly plain ASCII, which can be told eight bytes at a time.
-    let at: u64 = 0
-    while at + 8 <= bytes.len() {
-        if std.bytes.load_u64_le(bytes, at) & 0x8080_8080_8080_8080 != 0 { return count_units(bytes) }
-        at += 8
+    // Mostly plain ASCII, which can be told eight bytes at a time. The last ones may be looked at
+    // twice, which is quicker than one by one.
+    let n = bytes.len()
+    let bits: u64 = 0
+    if n >= 8 {
+        let at: u64 = 0
+        while at + 8 < n { bits = bits | std.bytes.load_u64_le(bytes, at); at += 8 }
+        bits = bits | std.bytes.load_u64_le(bytes, n - 8)
+    } else if n >= 4 {
+        bits = (std.bytes.load_u32_le(bytes, 0) | std.bytes.load_u32_le(bytes, n - 4)).to_u64()
+    } else if n > 0 {
+        bits = (bytes[0] | bytes[n / 2] | bytes[n - 1]).to_u64()
     }
-    while at < bytes.len() {
-        if bytes[at] >= 0x80 { return count_units(bytes) }
-        at += 1
+    if bits & 0x8080_8080_8080_8080 != 0 { return count_units(bytes) }
+    n.to_u32()
+}
+
+/// Whether two texts are the same. Most are short, and then this takes two loads from each.
+@inline @overflow(wrap)
+fn same_bytes(a: [u8], b: [u8]) -> bool {
+    let n = a.len()
+    if n != b.len() { return false }
+    if n > 16 { return a == b }
+    if n >= 8 {
+        return std.bytes.load_u64_le(a, 0) == std.bytes.load_u64_le(b, 0) && std.bytes.load_u64_le(a, n - 8) == std.bytes.load_u64_le(b, n - 8)
     }
-    bytes.len().to_u32()
+    if n >= 4 {
+        return std.bytes.load_u32_le(a, 0) == std.bytes.load_u32_le(b, 0) && std.bytes.load_u32_le(a, n - 4) == std.bytes.load_u32_le(b, n - 4)
+    }
+    n == 0 || (a[0] == b[0] && a[n / 2] == b[n / 2] && a[n - 1] == b[n - 1])
 }
 
 @cold priv fn count_units(bytes: [u8]) -> u32 {
@@ -183,7 +203,7 @@ fn Names.new() -> Names {
 
 fn Names.is(n: Names, id: u32, name: str) -> bool {
     let k = id.to_u64()
-    if k < NAMES.len() { NAMES[k] == name } else { n.more[k - NAMES.len()] == name }
+    same_bytes(if k < NAMES.len() { NAMES[k] } else { n.more[k - NAMES.len()] }, name)
 }
 
 fn Names.text(n: Names, id: u32) -> str {

@@ -20,10 +20,15 @@ struct Sig {
     /// What the page still shows, while `value` is newer.
     shown: Option<Vec<u8>> = .None
     readers: Vec<Reader> = []
-    /// Components that asked whether it equals one particular value. An open hash table by that
-    /// value's hash; `cell` is NONE where it is empty.
+    /// Components that asked whether it equals one particular value, in the order they asked.
+    /// Entries of older draws stay until there are `ask_limit`.
     asks: Vec<Ask> = []
-    ask_count: u64 = 0
+    ask_limit: u64 = 64
+    /// Places in `asks` by value, an open hash table with NONE where it is empty. It is only made
+    /// and brought up to date when the value changes, since most signals are asked far more often
+    /// than they are written. It covers the first `indexed` entries.
+    ask_table: Vec<u32> = []
+    indexed: u64 = 0
 }
 
 /// Counts only while the component's current draw is `epoch`.
@@ -86,13 +91,13 @@ pub fn Signal.is<T: bind.Pack>(s: Signal<T>, mut ui: Ui, x: T) -> bool {
     want.clear()
     x.pack(mut want.items)
     let yes = if ui.core.looking_back() && ui.core.signals[i].shown is .Some(old) {
-        old == want
+        same_bytes(old, want)
     } else {
-        ui.core.signals[i].value == want
+        same_bytes(ui.core.signals[i].value, want)
     }
     if ui.core.drawing() {
         let me = ui.core.me()
-        ui.core.add_ask(i, std.hash.wyhash(want, 0), me)
+        ui.core.add_ask(i, ask_id(want), me)
     }
     ui.core.scratch = move want
     yes
@@ -226,47 +231,72 @@ fn Core.add_reader(mut c: Core, i: u64, me: Reader) {
     c.signals[i].readers.push(me)
 }
 
-/// Remembers who asked about a value. Entries of older draws stay until the table is full and are
-/// left out when it grows.
+/// Remembers who asked about a value.
 fn Core.add_ask(mut c: Core, i: u64, id: u64, me: Reader) {
-    if (c.signals[i].ask_count + 1) * 4 > c.signals[i].asks.len() * 3 { c.grow_asks(i) }
-    let mask = c.signals[i].asks.len() - 1
-    let at = id & mask
-    loop {
-        let a = c.signals[i].asks[at]
-        if a.cell == NONE { c.signals[i].ask_count += 1; break () }
-        if a.id == id && (a.cell == me.cell || !c.current(a.cell, a.epoch)) { break () }
-        at = (at + 1) & mask
-        continue()
-    }
-    c.signals[i].asks[at] = Ask { id, cell: me.cell, epoch: me.epoch }
+    if c.signals[i].asks.len() >= c.signals[i].ask_limit { c.sweep_asks(i) }
+    c.signals[i].asks.push(Ask { id, cell: me.cell, epoch: me.epoch })
 }
 
-fn Core.grow_asks(mut c: Core, i: u64) {
-    let old = std.mem.take(mut c.signals[i].asks)
-    let live: u64 = 0
-    for a in old { if a.cell != NONE && c.current(a.cell, a.epoch) { live += 1 } }
-    let size: u64 = 16
-    while size < live * 4 { size *= 2 }
-    let new: Vec<Ask> = Vec.filled(size, Ask { id: 0, cell: NONE, epoch: 0 })
-    for a in old {
-        if a.cell == NONE || !c.current(a.cell, a.epoch) { continue }
-        let at = a.id & (size - 1)
-        while new[at].cell != NONE { at = (at + 1) & (size - 1) }
-        new[at] = a
+/// Leaves out the entries of older draws. The table has to be made again after that.
+fn Core.sweep_asks(mut c: Core, i: u64) {
+    let all = std.mem.take(mut c.signals[i].asks)
+    let kept: u64 = 0
+    for n in 0..all.len() {
+        let a = all[n]
+        if c.current(a.cell, a.epoch) { all[kept] = a; kept += 1 }
     }
-    c.signals[i].asks = move new
-    c.signals[i].ask_count = live
+    all.truncate(kept)
+    c.signals[i].asks = move all
+    c.signals[i].ask_limit = std.num.max(64, kept * 3)
+    c.signals[i].ask_table.clear()
+    c.signals[i].indexed = 0
+}
+
+/// What an ask is found by. A short value stands for itself, so most need no hashing and can not
+/// be mistaken for another. If two long ones ever share a number, a component runs once too often.
+priv fn ask_id(bytes: [u8]) -> u64 {
+    let n = bytes.len()
+    if n > 7 { return std.hash.wyhash(bytes, 0) }
+    let id = n
+    for b in bytes { id = (id << 8) | b.to_u64() }
+    id
+}
+
+@inline @overflow(wrap)
+priv fn ask_place(id: u64, mask: u64) -> u64 { ((id * 0x9e37_79b9_7f4a_7c15) >> 32) & mask }
+
+/// Brings the table up to date with the asks.
+fn Core.index_asks(mut c: Core, i: u64) {
+    if c.signals[i].asks.len() * 2 > c.signals[i].ask_table.len() {
+        c.sweep_asks(i)
+        let size: u64 = 64
+        while size < c.signals[i].asks.len() * 4 { size *= 2 }
+        c.signals[i].ask_table = Vec.filled(size, NONE)
+    }
+    let table = std.mem.take(mut c.signals[i].ask_table)
+    let mask = table.len() - 1
+    for n in c.signals[i].indexed..c.signals[i].asks.len() {
+        let me = c.signals[i].asks[n]
+        let at = ask_place(me.id, mask)
+        while table[at] != NONE {
+            // A newer ask takes the place of one that no longer counts.
+            let a = c.signals[i].asks[table[at].to_u64()]
+            if a.id == me.id && (a.cell == me.cell || !c.current(a.cell, a.epoch)) { break }
+            at = (at + 1) & mask
+        }
+        table[at] = n.to_u32()
+    }
+    c.signals[i].indexed = c.signals[i].asks.len()
+    c.signals[i].ask_table = move table
 }
 
 fn Core.wake_asks(mut c: Core, i: u64, id: u64) {
-    let size = c.signals[i].asks.len()
-    if size == 0 { return }
-    let at = id & (size - 1)
-    while c.signals[i].asks[at].cell != NONE {
-        let a = c.signals[i].asks[at]
+    let mask = c.signals[i].ask_table.len() - 1
+    let at = ask_place(id, mask)
+    while c.signals[i].ask_table[at] != NONE {
+        let a = c.signals[i].asks[c.signals[i].ask_table[at].to_u64()]
         if a.id == id && c.current(a.cell, a.epoch) { c.mark(a.cell) }
-        at = (at + 1) & (size - 1)
+        at = (at + 1) & mask
     }
 }
 
@@ -281,9 +311,10 @@ fn Core.write(mut c: Core, id: u32, gen: u32, move bytes: Vec<u8>) {
     let old = std.mem.replace(mut c.signals[i].value, move bytes)
     let readers = std.mem.take(mut c.signals[i].readers)
     c.wake(readers)
-    if c.signals[i].ask_count > 0 {
-        c.wake_asks(i, std.hash.wyhash(old, 0))
-        c.wake_asks(i, std.hash.wyhash(c.signals[i].value, 0))
+    if c.signals[i].asks.len() > 0 {
+        c.index_asks(i)
+        c.wake_asks(i, ask_id(old))
+        c.wake_asks(i, ask_id(c.signals[i].value))
     }
     if c.signals[i].shown is .None {
         c.signals[i].shown = .Some(move old)

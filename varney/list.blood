@@ -221,8 +221,7 @@ pub fn List.insert<T: bind.Pack>(l: List<T>, mut ui: Ui, place: u64, x: T) {
     let data = std.mem.replace(mut ui.core.lists[i], ListData {})
     let index = add_entry(mut ui.core, mut data, x)
     let to = std.num.min(place, data.order.len() - 1)
-    let k = data.order.len() - 1
-    while k > to { data.order[k] = data.order[k - 1]; k -= 1 }
+    data.order.copy_within(to + 1, to, data.order.len() - 1 - to)
     data.order[to] = index
     ui.core.lists[i] = move data
     ui.core.note_change(i, .Insert(to.to_u32(), 1))
@@ -796,8 +795,10 @@ fn Core.view_alone(mut c: Core, v: u32) -> bool {
     c.after_head(owner, element + 1) == n && element + c.slot(owner, element).size == n + 1
 }
 
+/// Takes out `from..end`. In one move, since a loop here would be most of the work of removing an
+/// item from a long list.
 priv fn cut(mut xs: Vec<u32>, from: u64, end: u64) {
-    for k in end..xs.len() { xs[from + k - end] = xs[k] }
+    xs.copy_within(from, end, xs.len() - end)
     xs.truncate(xs.len() - (end - from))
 }
 

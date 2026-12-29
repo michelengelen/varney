@@ -6,11 +6,11 @@ namespace varney
 // The browser holds one real element per shape, fills in the values and copies it.
 
 struct Shape {
+    /// Their texts are in `Core.shape_text`, as in the first drawing. They stand for the ones that
+    /// have never varied.
     slots: Vec<Slot> = []
-    /// The same slots, with only what a draw is checked against.
-    steps: Vec<Step> = []
-    /// Texts as in the first drawing. They stand for the ones that have never varied.
-    text: Vec<u8> = []
+    /// Place in `Core.steps` of the first of as many steps.
+    first_step: u64 = 0
     /// Slot of each varying value.
     dyns: Vec<u32> = []
     /// What the browser's copy of the element says at the moment, per varying value.
@@ -21,7 +21,8 @@ struct Shape {
     holders: Vec<u32> = []
 }
 
-/// What comes next in a drawing: kind, name and depth in one number, which text, and like
+/// A slot with only what a draw is checked against. The steps of all shapes are in one list, so
+/// that a check is one look at memory. It says what comes next in a drawing: kind, name and depth in one number, which text, and like
 /// `Slot.dom` the number of the varying value.
 @derive(Copy) struct Step { tag: u64, at: u32, len: u32, dom: u32 }
 
@@ -48,6 +49,8 @@ fn Core.start_draw(mut c: Core, i: u32) {
     c.heap_from = c.heap.len()
     c.vals_from = c.vals.len()
     if g != NONE {
+        c.step_from = c.shapes[g.to_u64()].first_step
+        c.step_end = c.step_from + c.shapes[g.to_u64()].slots.len()
         for _d in 0..c.shapes[g.to_u64()].dyns.len() { c.vals.push(Val { at: 0, len: 0 }) }
     }
 }
@@ -57,7 +60,7 @@ fn Core.start_draw(mut c: Core, i: u32) {
 fn Core.finish_draw(mut c: Core) -> bool {
     // `begin` without `end`.
     assert c.run.depth == 0 && c.open.len() == c.run.open
-    if c.run.phase == .Guess && c.run.at.to_u64() < c.shapes[c.guess.to_u64()].slots.len() { c.bail() }
+    if c.run.phase == .Guess && c.step_from + c.run.at.to_u64() < c.step_end { c.bail() }
     let fits = c.run.phase == .Guess
     // Hooks are told apart by the order of their calls, so each draw must make the same ones.
     let i = c.run.cell.to_u64()
@@ -73,7 +76,7 @@ fn Core.bail(mut c: Core) {
     let count = c.run.at.to_u64()
     let g = c.guess.to_u64()
     let slots: Vec<Slot> = Vec.with_capacity(c.shapes[g].slots.len() + 8)
-    let text: Vec<u8> = Vec.with_capacity(c.shapes[g].text.len() + 32)
+    let text: Vec<u8> = Vec.with_capacity(256)
     for n in 0..count {
         let s = c.shapes[g].slots[n]
         let from = text.len().to_u32()
@@ -81,7 +84,7 @@ fn Core.bail(mut c: Core) {
             let v = c.vals[c.vals_from + s.dom.to_u64() - 1]
             text.push_bytes(part(c.heap, v.at, v.len))
         } else {
-            text.push_bytes(part(c.shapes[g].text, s.at, s.len))
+            text.push_bytes(part(c.shape_text, s.at, s.len))
         }
         slots.push(Slot { dom: 0, at: from, len: text.len().to_u32() - from, size: 1, ..s })
         // Counted again, since an element may have been closed with less in it than expected.
@@ -93,7 +96,7 @@ fn Core.bail(mut c: Core) {
     let x = if count == 0 { NONE } else { c.run.at - 1 }
     while x != NONE {
         let s = c.shapes[g].slots[x.to_u64()]
-        if (s.kind == .Element || s.kind == .Svg) && c.shapes[g].steps[x.to_u64()].tag >> 40 < c.run.depth.to_u64() { inside.push(x) }
+        if (s.kind == .Element || s.kind == .Svg) && c.steps[c.step_from + x.to_u64()].tag >> 40 < c.run.depth.to_u64() { inside.push(x) }
         x = s.parent
     }
     while inside.try_pop() is .Some(x) { c.open.push(x) }
@@ -120,7 +123,8 @@ fn Core.promote(mut c: Core, n: u32) -> u64 {
     c.shapes[g].dyns.push(n)
     c.shapes[g].now.push(Val { at: 0, len: NONE })
     c.shapes[g].slots[n.to_u64()].dom = d.to_u32() + 1
-    c.shapes[g].steps[n.to_u64()].dom = d.to_u32() + 1
+    let step = c.shapes[g].first_step + n.to_u64()
+    c.steps[step].dom = d.to_u32() + 1
     c.vals.push(Val { at: 0, len: 0 })
     if c.shapes[g].sent { c.send_dyn(c.guess, d) }
     d
@@ -163,7 +167,7 @@ fn Core.send_shape(mut c: Core, shape: u32) {
     c.shapes[g].sent = true
     c.out.quiet(OP_SHAPE)
     c.out.w(shape)
-    write_tree(mut c.out, c.shapes[g].slots, c.shapes[g].text, 0)
+    write_tree(mut c.out, c.shapes[g].slots, c.shape_text, 0)
     for d in 0..c.shapes[g].dyns.len() { c.send_dyn(shape, d) }
 }
 
@@ -227,7 +231,7 @@ fn Core.tighten(mut c: Core, i: u32) {
         id = c.shapes.len().to_u32()
         c.shape_ids.add(hash, id)
         c.guesses[kind].shapes += 1
-        c.shapes.push(new_shape(slots, text))
+        c.add_shape(slots, text)
     }
     // The values that vary, and any text that turns out to.
     let first = c.vals.len()
@@ -242,7 +246,7 @@ fn Core.tighten(mut c: Core, i: u32) {
         let bytes = part(text, s.at, s.len)
         let d = t.dom
         if d == 0 {
-            if part(c.shapes[g].text, t.at, t.len) == bytes { continue }
+            if part(c.shape_text, t.at, t.len) == bytes { continue }
             d = c.promote(n.to_u32()).to_u32() + 1
         }
         c.vary((d - 1).to_u64(), bytes)
@@ -262,11 +266,14 @@ fn Core.tighten(mut c: Core, i: u32) {
     match k { .Element => 1, .Svg => 2, .Attr => 3, .On => 4, .Text => 5, .Child => 6, .Each => 7 }
 }
 
-priv fn new_shape(slots: Vec<Slot>, text: Vec<u8>) -> Shape {
-    let shape = Shape { text: text.clone() }
+fn Core.add_shape(mut c: Core, slots: Vec<Slot>, text: Vec<u8>) {
+    let shape = Shape { first_step: c.steps.len() }
+    let text_from = c.shape_text.len().to_u32()
+    c.shape_text.push_bytes(text)
     for n in 0..slots.len() {
         let s = slots[n]
         s.dom = 0
+        s.at += text_from
         if s.kind == .Child {
             shape.dyns.push(n.to_u32())
             shape.now.push(Val { at: 0, len: NONE })
@@ -274,12 +281,12 @@ priv fn new_shape(slots: Vec<Slot>, text: Vec<u8>) -> Shape {
             let holders = shape.holders.len()
             if holders == 0 || shape.holders[holders - 1] != s.parent { if !shape.holders.contains(s.parent) { shape.holders.push(s.parent) } }
         }
-        let depth = if s.parent == NONE { 0 } else { (shape.steps[s.parent.to_u64()].tag >> 40).to_u32() + 1 }
+        let depth = if s.parent == NONE { 0 } else { (c.steps[shape.first_step + s.parent.to_u64()].tag >> 40).to_u32() + 1 }
         let kind = if s.kind == .Svg { 1 } else { kind_number(s.kind) }
-        shape.steps.push(Step { tag: tag(kind, s.name, depth), at: s.at, len: s.len, dom: s.dom })
+        c.steps.push(Step { tag: tag(kind, s.name, depth), at: s.at, len: s.len, dom: s.dom })
         shape.slots.push(s)
     }
-    shape
+    c.shapes.push(move shape)
 }
 
 /// Gives a component slots of its own again, so single nodes in it can get ids.

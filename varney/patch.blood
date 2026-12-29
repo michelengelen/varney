@@ -45,9 +45,9 @@ fn Core.refresh(mut c: Core, i: u32) {
         let bytes = part(c.heap, v.at, v.len)
         let same = if d < had {
             let was = c.vals[old + d]
-            was.len == v.len && part(c.heap, was.at, was.len) == bytes
+            was.len == v.len && same_bytes(part(c.heap, was.at, was.len), bytes)
         } else {
-            part(c.shapes[g].text, s.at, s.len) == bytes
+            same_bytes(part(c.shape_text, s.at, s.len), bytes)
         }
         if s.kind == .Child { c.vals[first + d].child = c.vals[old + d].child }
         if same { continue }

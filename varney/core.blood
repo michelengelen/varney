@@ -138,6 +138,12 @@ struct Core {
     vals_from: u64 = 0
 
     shapes: Vec<Shape> = []
+    /// Of all shapes; see [[Step]].
+    steps: Vec<Step> = []
+    shape_text: Vec<u8> = []
+    /// The steps of the shape being checked against.
+    step_from: u64 = 0
+    step_end: u64 = 0
     shape_ids: Index = Index {}
     guesses: Vec<Guess> = []
 
@@ -258,7 +264,7 @@ fn Core.slot_bytes(c: Core, i: u64, n: u32) -> [u8] {
         let v = c.vals[(cell.vals + s.dom - 1).to_u64()]
         return part(c.heap, v.at, v.len)
     }
-    part(c.shapes[cell.shape.to_u64()].text, s.at, s.len)
+    part(c.shape_text, s.at, s.len)
 }
 
 /// The first slot of `i` from `from` on that is not an attribute or handler.

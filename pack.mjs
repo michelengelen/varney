@@ -18,7 +18,7 @@ const FEATURES = F.BulkMemory | F.MutableGlobals | F.NontrappingFPToInt | F.Sign
 mkdirSync('dist', { recursive: true })
 for (const app of args.filter(a => !a.startsWith('-'))) {
   const file = `dist/${app}.wasm`
-  execFileSync('blood', ['build', app, '--release', ...(small ? ['--opt', 'z'] : []), '--symbols', '--cdylib', '--target', 'wasm32-unknown-unknown', '-o', file], { stdio: ['ignore', 'ignore', 'inherit'] })
+  execFileSync('blood', ['build', app, '--release', '--lto', 'full', ...(small ? ['--opt', 'z'] : []), '--symbols', '--cdylib', '--target', 'wasm32-unknown-unknown', '-o', file], { stdio: ['ignore', 'ignore', 'inherit'] })
   const before = readFileSync(file), module = binaryen.readBinary(before)
   module.setFeatures(FEATURES)
   for (let k = 0; k < module.getNumFunctions(); k++) {

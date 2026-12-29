@@ -90,7 +90,7 @@ pub fn Ui.put<C: Component + bind.Pack>(mut ui: Ui, c: C, k: Key = Key {}) {
         if k.key == NO_KEY && ui.core.expected(tag(6, kind, ui.core.run.depth)) {
             let from = ui.core.heap.len().to_u32()
             c.pack(mut ui.core.heap.items)
-            let d = ui.core.shapes[ui.core.guess.to_u64()].steps[ui.core.run.at.to_u64()].dom.to_u64() - 1
+            let d = ui.core.steps[ui.core.step_from + ui.core.run.at.to_u64()].dom.to_u64() - 1
             ui.core.vals[ui.core.vals_from + d] = Val { at: from, len: ui.core.heap.len().to_u32() - from }
             ui.core.run.at += 1
             return
@@ -111,14 +111,14 @@ pub fn Ui.el(mut ui: Ui, tag: str, p: Props = Props {}, body: (mut Ui) -> ()) {
 
 /// [[Ui.el]] without a closure: `if ui.begin("li") { ..; ui.end() }`. Call `end` exactly when
 /// `begin` said true.
-pub fn Ui.begin(mut ui: Ui, tag: str, p: Props = Props {}) -> bool {
+@inline(always) pub fn Ui.begin(mut ui: Ui, tag: str, p: Props = Props {}) -> bool {
     ui.core.start_named(tag, p)
 }
 
 pub fn Ui.end(mut ui: Ui) { ui.core.close() }
 
 /// An element that only holds text.
-pub fn Ui.leaf(mut ui: Ui, tag: str, text: str, p: Props = Props {}) {
+@inline(always) pub fn Ui.leaf(mut ui: Ui, tag: str, text: str, p: Props = Props {}) {
     if ui.core.start_named(tag, p) { ui.core.put_text(.Text, 0, text); ui.core.close() }
 }
 
@@ -136,10 +136,10 @@ pub fn Ui.ul(mut ui: Ui, p: Props = Props {}, body: (mut Ui) -> ()) { if ui.core
 pub fn Ui.li(mut ui: Ui, p: Props = Props {}, body: (mut Ui) -> ()) { if ui.core.start(N_LI, p) { body(mut ui); ui.core.close() } }
 pub fn Ui.tr(mut ui: Ui, p: Props = Props {}, body: (mut Ui) -> ()) { if ui.core.start(N_TR, p) { body(mut ui); ui.core.close() } }
 pub fn Ui.td(mut ui: Ui, p: Props = Props {}, body: (mut Ui) -> ()) { if ui.core.start(N_TD, p) { body(mut ui); ui.core.close() } }
-pub fn Ui.h1(mut ui: Ui, text: str, p: Props = Props {}) { ui.core.leaf(N_H1, text, p) }
-pub fn Ui.h2(mut ui: Ui, text: str, p: Props = Props {}) { ui.core.leaf(N_H2, text, p) }
-pub fn Ui.p(mut ui: Ui, text: str, p: Props = Props {}) { ui.core.leaf(N_P, text, p) }
-pub fn Ui.span(mut ui: Ui, text: str, p: Props = Props {}) { ui.core.leaf(N_SPAN, text, p) }
+@inline(always) pub fn Ui.h1(mut ui: Ui, text: str, p: Props = Props {}) { ui.core.leaf(N_H1, text, p) }
+@inline(always) pub fn Ui.h2(mut ui: Ui, text: str, p: Props = Props {}) { ui.core.leaf(N_H2, text, p) }
+@inline(always) pub fn Ui.p(mut ui: Ui, text: str, p: Props = Props {}) { ui.core.leaf(N_P, text, p) }
+@inline(always) pub fn Ui.span(mut ui: Ui, text: str, p: Props = Props {}) { ui.core.leaf(N_SPAN, text, p) }
 
 /// A link and its click handler.
 pub fn Ui.a(mut ui: Ui, text: str, p: LinkProps = LinkProps {}, on_click: (mut Ui) -> ()) {
@@ -242,8 +242,9 @@ priv fn Ui.fires(mut ui: Ui, event: str) -> bool {
 
 /// Number of a name. While checking a shape, usually the one that is expected here.
 fn Core.name_here(mut c: Core, name: str) -> u32 {
-    if c.run.phase == .Guess && c.run.at.to_u64() < c.shapes[c.guess.to_u64()].steps.len() {
-        let id = (c.shapes[c.guess.to_u64()].steps[c.run.at.to_u64()].tag >> 8 & 0xffff_ffff).to_u32()
+    let step = c.step_from + c.run.at.to_u64()
+    if c.run.phase == .Guess && step < c.step_end {
+        let id = (c.steps[step].tag >> 8 & 0xffff_ffff).to_u32()
         if c.names.is(id, name) { return id }
     }
     c.intern(name)
@@ -256,9 +257,8 @@ fn Core.name_here(mut c: Core, name: str) -> u32 {
 
 /// Whether the shape has this as the next slot.
 @inline fn Core.expected(c: Core, tag: u64) -> bool {
-    let at = c.run.at.to_u64()
-    let g = c.guess.to_u64()
-    at < c.shapes[g].steps.len() && c.shapes[g].steps[at].tag == tag
+    let step = c.step_from + c.run.at.to_u64()
+    step < c.step_end && c.steps[step].tag == tag
 }
 
 fn Core.open(mut c: Core, name: u32, key: u64) -> bool {
@@ -316,29 +316,32 @@ fn Core.close_slow(mut c: Core) {
     }
 }
 
-fn Core.leaf(mut c: Core, name: u32, text: str, p: Props) {
+@inline(always) fn Core.leaf(mut c: Core, name: u32, text: str, p: Props) {
     if c.start(name, p) { c.put_text(.Text, 0, text); c.close() }
 }
 
 /// Adds text or an attribute.
-@inline fn Core.put_text(mut c: Core, kind: SlotKind, name: u32, value: str) {
-    if c.run.phase == .Guess && c.expected(tag(if kind == .Attr { 3 } else { 5 }, name, c.run.depth)) { c.value_here(value); return }
+fn Core.put_text(mut c: Core, kind: SlotKind, name: u32, value: [u8]) {
+    if c.run.phase == .Guess {
+        let at = c.run.at
+        let step = c.step_from + at.to_u64()
+        if step < c.step_end {
+            let s = c.steps[step]
+            if s.tag == tag(if kind == .Attr { 3 } else { 5 }, name, c.run.depth) {
+                // The shape expects a text or attribute here, and this is its value.
+                c.run.at = at + 1
+                if s.dom != 0 { c.vary(s.dom.to_u64() - 1, value); return }
+                if s.len.to_u64() == value.len() && same_bytes(part(c.shape_text, s.at, s.len), value) { return }
+                let d = c.promote(at)
+                c.vary(d, value)
+                return
+            }
+        }
+    }
     c.put_slow(kind, name, value)
 }
 
-/// The shape expects a text or attribute here, and this is its value.
-fn Core.value_here(mut c: Core, value: [u8]) {
-    let at = c.run.at
-    c.run.at = at + 1
-    let g = c.guess.to_u64()
-    let s = c.shapes[g].steps[at.to_u64()]
-    if s.dom != 0 { c.vary(s.dom.to_u64() - 1, value); return }
-    if s.len.to_u64() == value.len() && part(c.shapes[g].text, s.at, s.len) == value { return }
-    let d = c.promote(at)
-    c.vary(d, value)
-}
-
-fn Core.put_slow(mut c: Core, kind: SlotKind, name: u32, value: str) {
+fn Core.put_slow(mut c: Core, kind: SlotKind, name: u32, value: [u8]) {
     if c.run.phase == .Guess { c.bail() }
     if c.run.phase == .Replay { c.expect(kind, name); c.run.at += 1; return }
     assert c.run.phase == .Draw
@@ -396,19 +399,19 @@ fn Core.expect(c: Core, kind: SlotKind, name: u32) {
 
 /// Opens an element and gives it its attributes. In one place, so that each kind of element adds
 /// next to nothing to the app.
-fn Core.start(mut c: Core, name: u32, p: Props) -> bool {
+@inline(always) fn Core.start(mut c: Core, name: u32, p: Props) -> bool {
     if !c.open(name, p.key) { return false }
     c.base(p.class, p.id, p.style)
     true
 }
 
-fn Core.start_named(mut c: Core, tag: str, p: Props) -> bool {
+@inline(always) fn Core.start_named(mut c: Core, tag: str, p: Props) -> bool {
     if !c.open_named(tag, p.key) { return false }
     c.base(p.class, p.id, p.style)
     true
 }
 
-fn Core.base(mut c: Core, class: str, id: str, style: str) {
+@inline(always) fn Core.base(mut c: Core, class: str, id: str, style: str) {
     c.maybe(N_CLASS, class)
     c.maybe(N_ID, id)
     c.maybe(N_STYLE, style)
@@ -422,4 +425,4 @@ fn Core.field(mut c: Core, p: InputProps) {
 }
 
 /// An attribute, unless it was left out.
-@inline fn Core.maybe(mut c: Core, name: u32, value: str) { if value.len() != 1 || value.byte(0) != 0 { c.put_text(.Attr, name, value) } }
+@inline(always) fn Core.maybe(mut c: Core, name: u32, value: [u8]) { if value.len() != 1 || value[0] != 0 { c.put_text(.Attr, name, value) } }
