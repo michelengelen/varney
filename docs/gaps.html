@@ -13,86 +13,22 @@ document.documentElement.className = t === 'day' || t === 'night' ? t : matchMed
 </script>
 <link rel="icon" href="art/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
-<script src="site.js" defer></script>
+<link rel="preload" href="live.wasm" as="fetch" type="application/wasm" crossorigin>
+<link rel="modulepreload" href="varney.js">
+<script src="site.js" type="module"></script>
 </head>
 <body>
-<a class="away skip" href="#main">Skip to the text</a>
-<header class="docs-top"><div>
-<a class="home" href="index.html" aria-label="Varney home"><img src="art/icon.svg" alt="" width="48" height="48"><img class="wordmark in-night" src="art/wordmark-light.svg" alt=""><img class="wordmark in-day" src="art/wordmark-dark.svg" alt=""></a>
-<form class="search" role="search"><label class="away" for="find">Search the docs</label><input id="find" type="search" placeholder="Search the docs" autocomplete="off"><ul class="found" aria-label="Results" hidden></ul></form>
-<button class="flip" type="button"><span class="away">Switch to </span><span class="in-night">Day</span><span class="in-day">Night</span></button>
-</div></header>
-<details class="menu"><summary>All pages</summary><nav class="pages" aria-label="All pages">
-<a href="quick-start.html">Quick start</a>
-<a href="state.html">State and signals</a>
-<a href="lists.html">Lists</a>
-<a href="long-lists.html">Very long lists</a>
-<a href="effects.html">Effects and messages</a>
-<a href="elements.html">Elements</a>
-<a href="html-and-tests.html">HTML and tests</a>
-<a href="gaps.html" aria-current="page">What is missing</a>
-<a href="https://github.com/michelengelen/varney">GitHub</a>
-</nav></details>
-<div class="docs">
-<nav class="pages" aria-label="Docs">
-<a href="quick-start.html">Quick start</a>
-<a href="state.html">State and signals</a>
-<a href="lists.html">Lists</a>
-<a href="long-lists.html">Very long lists</a>
-<a href="effects.html">Effects and messages</a>
-<a href="elements.html">Elements</a>
-<a href="html-and-tests.html">HTML and tests</a>
-<a href="gaps.html" aria-current="page">What is missing</a>
-<a href="https://github.com/michelengelen/varney">GitHub</a>
-</nav>
-<main id="main">
-<article class="text">
-<h1>What is missing</h1>
-<p>Varney is an experiment, written for Blood 0.0.23, which is an early pre-alpha itself. Both will change. Here is what to know before you build on it.</p>
-<h2 id="compared-with-react">Compared with React</h2>
-<ul>
-<li>There is no context, and there are no refs, portals, error boundaries or Suspense.</li>
-<li>There is no hydration. Mounting replaces what is in the container.</li>
-<li>Effects clean up only when the component leaves, not between runs.</li>
-<li>There is no <code>fetch</code> and there are no timers. Both go through <a href="effects.html#talk-to-your-page">messages</a>.</li>
-</ul>
-<h2 id="in-the-browser">In the browser</h2>
-<ul>
-<li>An error in Blood stops the whole app, not one component.</li>
-<li>Every component type has to be listed in the export. If one is missing, the app stops.</li>
-<li>Each app that is mounted from a URL gets its own memory, and Chromium has room for about 120 of those on a page. To mount more, make one instance and share it:</li>
-</ul>
-<div class="code"><pre tabindex="0"><code><span class="k">const</span> file = fetch(<span class="s">'app.wasm'</span>)
+<a class="away skip" href="#main">Skip to the text</a><header class="docs-top"><div><a class="home" href="index.html" aria-label="Varney home"><img src="art/icon.svg" alt="" width="48" height="48"><img class="wordmark in-night" src="art/wordmark-light.svg" alt=""><img class="wordmark in-day" src="art/wordmark-dark.svg" alt=""></a><div data-live="search" inert=""><form class="search" role="search"><label class="away" for="find">Search the docs</label><input id="find" type="search" placeholder="Search the docs" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="found" aria-expanded="false" aria-activedescendant="" value=""><ul class="found" id="found" aria-label="Results" role="list" tabindex="-1" hidden></ul></form></div><div data-live="flip" inert=""><button class="flip" type="button"><span class="away">Switch to </span><span class="in-night">Day</span><span class="in-day">Night</span></button></div></div></header><details class="menu"><summary>All pages</summary><nav class="pages" aria-label="All pages"><a href="quick-start.html">Quick start</a><a href="state.html">State and signals</a><a href="lists.html">Lists</a><a href="long-lists.html">Very long lists</a><a href="effects.html">Effects and messages</a><a href="elements.html">Elements</a><a href="html-and-tests.html">HTML and tests</a><a href="gaps.html" aria-current="page">What is missing</a><a href="https://github.com/michelengelen/varney">GitHub</a></nav></details><div class="docs"><nav class="pages" aria-label="Docs"><a href="quick-start.html">Quick start</a><a href="state.html">State and signals</a><a href="lists.html">Lists</a><a href="long-lists.html">Very long lists</a><a href="effects.html">Effects and messages</a><a href="elements.html">Elements</a><a href="html-and-tests.html">HTML and tests</a><a href="gaps.html" aria-current="page">What is missing</a><a href="https://github.com/michelengelen/varney">GitHub</a></nav><main id="main"><article class="text"><h1>What is missing</h1><p>Varney is an experiment, written for Blood 0.0.23, which is an early pre-alpha itself. Both will change. Here is what to know before you build on it.</p><h2 id="compared-with-react">Compared with React</h2><ul><li>There is no context, and there are no refs, portals, error boundaries or Suspense.</li><li>There is no hydration. Mounting replaces what is in the container.</li><li>Effects clean up only when the component leaves, not between runs.</li><li>There is no <code>fetch</code> and there are no timers. Both go through <a href="effects.html#talk-to-your-page">messages</a>.</li></ul><h2 id="in-the-browser">In the browser</h2><ul><li>An error in Blood stops the whole app, not one component.</li><li>Every component type has to be listed in the export. If one is missing, the app stops.</li><li>Each app that is mounted from a URL gets its own memory, and Chromium has room for about 120 of those on a page. To mount more, make one instance and share it:</li></ul><div class="code"><pre tabindex="0"><code><span class="k">const</span> file = fetch(<span class="s">'app.wasm'</span>)
 <span class="k">const</span> { instance } = <span class="k">await</span> WebAssembly.instantiateStreaming(file, {})
 
 <span class="k">for</span> (<span class="k">const</span> box <span class="k">of</span> document.querySelectorAll(<span class="s">'.app'</span>)) {
   <span class="k">await</span> mount(instance, box)
-}</code></pre><button class="copy" type="button">Copy</button></div>
-<h2 id="size">Size</h2>
-<p>The table app from the benchmark is a 73 KB download, just under React&#39;s 77 KB. Ripple needs 11 KB for the same app. Most of that is Varney and Blood themselves: the two counters on the home page already take about 60 KB.</p>
-<p>Blood notes for each check where it failed, and that is a third of the file. For production, <code>pack.mjs</code> from the <a href="https://github.com/michelengelen/varney">repository</a> keeps the checks and drops the notes. A failed check still stops the app, but the error no longer says where.</p>
-<h2 id="in-blood-itself">In Blood itself</h2>
-<p>A plain function that calls itself inside a block is refused by Blood 0.0.23. Make it a component, or use <code>begin</code> and <code>end</code> instead of the block:</p>
-<div class="code"><pre tabindex="0"><code><span class="k">fn</span> tree(<span class="k">mut</span> ui: varney.Ui, depth: <span class="t">u32</span>) {
+}</code></pre><div data-live="copy" inert=""><button type="button" class="copy">Copy</button></div></div><h2 id="size">Size</h2><p>The table app from the benchmark is a 73 KB download, just under React's 77 KB. Ripple needs 11 KB for the same app. Most of that is Varney and Blood themselves: an app with nothing but two counters already takes about 60 KB.</p><p>Blood notes for each check where it failed, and that is a third of the file. For production, <code>pack.mjs</code> from the <a href="https://github.com/michelengelen/varney">repository</a> keeps the checks and drops the notes. A failed check still stops the app, but the error no longer says where.</p><h2 id="in-blood-itself">In Blood itself</h2><p>A plain function that calls itself inside a block is refused by Blood 0.0.23. Make it a component, or use <code>begin</code> and <code>end</code> instead of the block:</p><div class="code"><pre tabindex="0"><code><span class="k">fn</span> tree(<span class="k">mut</span> ui: varney.Ui, depth: <span class="t">u32</span>) {
     <span class="k">if</span> ui.begin(<span class="s">&quot;li&quot;</span>) {
         ui.text(<span class="s">&quot;Level $depth&quot;</span>)
         <span class="k">if</span> depth &gt; 0 { tree(<span class="k">mut</span> ui, depth - 1) }
         ui.end()
     }
-}</code></pre><button class="copy" type="button">Copy</button></div>
-<div class="note"><img src="art/bat.svg" alt="" width="96" height="54"><p><strong>Found something else?</strong> <a href="https://github.com/michelengelen/varney/issues">Open an issue</a> and say what you tried.</p></div>
-</article>
-<nav class="around" aria-label="Next pages"><a href="html-and-tests.html">Back: HTML and tests</a></nav>
-<p class="source"><a href="https://github.com/michelengelen/varney/blob/main/site/pages/gaps.md">Improve this page</a></p>
-</main>
-<nav class="toc" aria-label="On this page">
-<p>On this page</p>
-<a href="#compared-with-react">Compared with React</a>
-<a href="#in-the-browser">In the browser</a>
-<a href="#size">Size</a>
-<a href="#in-blood-itself">In Blood itself</a>
-<img class="in-day" src="art/shades.svg" alt=""><img class="in-night" src="art/idle.svg" alt="">
-</nav>
-</div>
+}</code></pre><div data-live="copy" inert=""><button type="button" class="copy">Copy</button></div></div><div class="note"><img src="art/bat.svg" alt="" width="96" height="54"><p><strong>Found something else?</strong> <a href="https://github.com/michelengelen/varney/issues">Open an issue</a> and say what you tried.</p></div></article><nav class="around" aria-label="Next pages"><a href="html-and-tests.html">Back: HTML and tests</a></nav><p class="source"><a href="https://github.com/michelengelen/varney/blob/main/site/pages/gaps.md">Improve this page</a></p></main><nav class="toc" aria-label="On this page"><p>On this page</p><a href="#compared-with-react">Compared with React</a><a href="#in-the-browser">In the browser</a><a href="#size">Size</a><a href="#in-blood-itself">In Blood itself</a><img class="in-day" src="art/shades.svg" alt=""><img class="in-night" src="art/idle.svg" alt=""></nav></div>
 </body>
 </html>

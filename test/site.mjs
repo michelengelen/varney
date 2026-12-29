@@ -1,6 +1,6 @@
 // Opens every page of the built website, below a folder as on GitHub Pages, and tries what can be clicked.
 import { createServer } from 'node:http'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 const { chromium } = createRequire(process.env.PLAYWRIGHT_FROM ?? import.meta.url)('playwright')
@@ -23,6 +23,8 @@ const open = async (file, options = {}) => {
   await page.goto(base + file)
   return page
 }
+// Parts that do something are inert until they are mounted.
+const awake = page => page.waitForFunction(() => document.querySelector('[data-live]') && !document.querySelector('[inert]'))
 const pages = readdirSync(docs).filter(f => f.endsWith('.html') && f !== '404.html')
 
 await check(`${pages.length} pages load without errors, fit a phone, and every link leads somewhere`, async () => {
@@ -44,20 +46,50 @@ await check(`${pages.length} pages load without errors, fit a phone, and every l
   for (const link of links) {
     if (!link.startsWith(base)) continue
     const [to, id] = link.split('#')
-    if (to.endsWith('.js')) continue
+    if (!to.endsWith('.html')) { assert(existsSync(new URL(to.slice(base.length), docs)), `nothing at ${to}`); continue }
     assert(ids.has(to), `nothing at ${to}`)
     if (id) assert(ids.get(to).includes(id), `nothing at ${link}`)
   }
   console.log('    outside links: ' + [...links].filter(l => !l.startsWith(base)).join(' '))
 })
+await check('links between the page sources work on GitHub too', async () => {
+  const sources = new URL('../site/pages/', import.meta.url)
+  // As GitHub names headings. The site leaves out the number in front, so a link to a numbered one would work in one place only.
+  const headings = file => [...readFileSync(file, 'utf8').matchAll(/^## (.+)$/gm)].map(([, h]) => h.toLowerCase().replace(/[^\w\s-]/g, '').trim().replace(/\s/g, '-'))
+  for (const file of readdirSync(sources)) for (const [, link] of readFileSync(new URL(file, sources), 'utf8').matchAll(/\]\(([^)\s]+)\)/g)) {
+    if (/^https?:/.test(link)) continue
+    const [to, id] = link.split('#'), target = new URL(to || file, sources)
+    assert(existsSync(target), `${file} links to ${link}, which is not in the repository`)
+    if (id) assert(headings(target).includes(id), `${file} links to ${link}, but there is no such heading`)
+  }
+})
+await check('nothing in the page sources got lost on the way', async () => {
+  const sources = new URL('../site/pages/', import.meta.url)
+  for (const file of readdirSync(sources)) {
+    const page = await open(file.replace('.md', '.html'), { javaScriptEnabled: false }), count = selector => page.locator(`.text ${selector}`).count()
+    // Code first, since it may look like the rest.
+    const all = readFileSync(new URL(file, sources), 'utf8'), code = [...all.matchAll(/^```(.*)\n([\s\S]*?)^```$/gm)].filter(([, info]) => !info.endsWith('hidden'))
+    const text = all.replace(/^```.*\n[\s\S]*?^```$/gm, ''), lines = start => text.split('\n').filter(l => start.test(l)).length
+    const want = { h2: lines(/^## /), li: lines(/^- /), '.note': lines(/^> \[!/), tr: lines(/^\|/) - lines(/^\|-/), '.code': code.length }
+    for (const [selector, n] of Object.entries(want)) assert.equal(await count(selector), n, `${file} has ${n} times ${selector}`)
+    const words = s => s.replace(/<!-- given: .* -->/g, '').replace(/\]\([^)]*\)/g, '').replace(/\[!\w+\]/g, '').match(/[A-Za-z]{3,}/g).sort().join(' ')
+    const shown = await page.locator('.text').evaluate(x => { for (const b of x.querySelectorAll('.copy')) b.remove(); return [...x.querySelectorAll('h1, h2, p, li, th, td, pre')].map(e => e.textContent).join('\n') })
+    assert.equal(words(shown), words(text + code.map(([, , c]) => c).join('\n')), `${file} has other words than its source`)
+    await page.context().close()
+  }
+})
 await check('the counters on the home page run on Varney', async () => {
   const page = await open('index.html')
-  await page.locator('#counters button:enabled').nth(1).click()
-  await page.locator('#counters button').nth(1).click()
-  assert.deepEqual(await page.locator('#counters p').allInnerTexts(), ['A is at 0', 'B is at 2'])
+  const counters = page.locator('[data-live=counters]')
+  await awake(page)
+  await counters.locator('button').nth(1).click()
+  await counters.locator('button').nth(1).click()
+  assert.deepEqual(await counters.locator('p').allInnerTexts(), ['A is at 0', 'B is at 2'])
   const said = await page.locator('#ran').innerText()
   console.log('    ' + said)
   assert.match(said, /ran 1 component /)
+  await counters.locator('p').first().click()
+  assert.equal(await page.locator('#ran').innerText(), said, 'a click beside the buttons counts')
 })
 await check('day and night are remembered on other pages', async () => {
   const page = await open('index.html', { colorScheme: 'dark' })
@@ -65,18 +97,79 @@ await check('day and night are remembered on other pages', async () => {
   await page.getByRole('link', { name: 'Docs' }).click()
   await page.waitForURL('**/quick-start.html')
   assert.equal(await page.evaluate(() => document.documentElement.className), 'day')
+  await page.getByRole('button', { name: 'Switch to Night' }).click()
+  assert.equal(await page.evaluate(() => document.documentElement.className), 'night')
+})
+await check('a copy button copies the code next to it, and says so', async () => {
+  const page = await open('state.html', { permissions: ['clipboard-read', 'clipboard-write'] })
+  const code = page.locator('.code').nth(1), button = code.getByRole('button')
+  await code.hover(); await button.click()
+  await page.waitForFunction(() => document.querySelectorAll('.copy')[1].textContent === 'Copied')
+  assert.deepEqual(await page.locator('.copy', { hasText: 'Copied' }).count(), 1)
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), await code.locator('code').textContent())
+  await page.waitForFunction(() => document.querySelectorAll('.copy')[1].textContent === 'Copy')
 })
 await check('search finds headings and text, by keyboard too', async () => {
-  const page = await open('gaps.html')
-  await page.getByRole('searchbox').fill('hydration')
+  const page = await open('gaps.html'), field = page.getByRole('combobox', { name: 'Search the docs' }), results = page.getByRole('option')
+  await field.fill('hydration')
   await page.locator('.found a').first().waitFor()
   assert((await page.locator('.found').innerText()).includes('HTML and tests'))
-  await page.getByRole('searchbox').fill('sort')
+  await field.fill('list')
+  await results.nth(7).waitFor()
+  const chosen = () => results.evaluateAll(all => all.map(a => a.ariaSelected === 'true' ? a.id : '').join(''))
+  for (const [key, id] of [['ArrowDown', 'found-1'], ['ArrowDown', 'found-2'], ['ArrowUp', 'found-1'], ['ArrowUp', '']]) {
+    await page.keyboard.press(key)
+    assert.equal(await chosen(), id); assert.equal(await field.getAttribute('aria-activedescendant'), id)
+  }
+  for (let k = 0; k < 9; k++) await page.keyboard.press('ArrowDown')
+  assert.equal(await chosen(), 'found-8')
+  await page.waitForFunction(() => { const list = document.querySelector('.found').getBoundingClientRect(), last = document.querySelector('#found-8').getBoundingClientRect(); return last.bottom <= list.bottom + 1 })
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'find')
+  await field.fill('sort')
   await page.waitForFunction(() => document.querySelector('.found a')?.textContent.includes('Change a list'))
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter')
   await page.waitForURL('**/lists.html#change-a-list')
-  await page.getByRole('searchbox').fill('zebra'); await page.getByText('Nothing found').waitFor()
+  await field.fill('zebra'); await page.getByText('Nothing found').waitFor()
   await page.keyboard.press('Escape'); assert(await page.locator('.found').isHidden())
+  await field.fill('show a list'); await results.first().click()
+  await page.waitForURL('**/lists.html#show-a-list')
+  await page.locator('.found').waitFor({ state: 'hidden' })
+  await field.fill('effect'); await results.first().waitFor()
+  await page.locator('h1').click(); await page.locator('.found').waitFor({ state: 'hidden' })
+  // Back in the field, Enter still goes to the best result.
+  await field.fill('make html'); await results.first().waitFor(); await page.locator('h1').click(); await page.locator('.found').waitFor({ state: 'hidden' })
+  await field.focus(); await page.keyboard.press('Enter'); await page.waitForURL('**/html-and-tests.html#make-html')
+})
+await check('search keeps out of the way', async () => {
+  const page = await open('gaps.html', { viewport: { width: 1280, height: 600 } }), field = page.locator('#find'), found = page.locator('.found'), results = page.locator('.found a')
+  // A list that scrolls is no stop for the Tab key.
+  await field.fill('list'); await results.nth(7).waitFor()
+  assert(await found.evaluate(list => list.scrollHeight > list.clientHeight))
+  await page.keyboard.press('Tab'); await found.waitFor({ state: 'hidden' })
+  assert.equal(await page.evaluate(() => document.activeElement.className), 'flip')
+  // A screen reader may put the focus on a result.
+  await field.fill('list'); await results.first().waitFor(); await results.nth(1).evaluate(a => a.focus()); await page.waitForTimeout(50)
+  assert(await found.isVisible())
+  await page.locator('h1').click(); await found.waitFor({ state: 'hidden' })
+  await field.fill('sort\u00a0list'); await results.first().waitFor()
+  // A new tab, as with any link.
+  await page.keyboard.press('ArrowDown')
+  const [tab] = await Promise.all([page.context().waitForEvent('page', { timeout: 5000 }), page.keyboard.press('ControlOrMeta+Enter')])
+  assert.match(tab.url(), /lists\.html#/); assert.match(page.url(), /gaps\.html$/); await tab.close()
+  const took = await field.evaluate(input => { input.value = 'the list and a state '.repeat(100); const from = performance.now(); input.dispatchEvent(new InputEvent('input', { bubbles: true })); return performance.now() - from })
+  assert(took < 100, `a long text takes ${took} ms`)
+})
+await check('the site works with a server that does not know WebAssembly, and can be read when the file is missing', async () => {
+  for (const missing of [false, true]) {
+    const page = await (await browser.newContext({ colorScheme: 'dark' })).newPage()
+    await page.route('**/live.wasm', async route => missing ? route.fulfill({ status: 500 }) : route.fulfill({ body: readFileSync(new URL('live.wasm', docs)), contentType: 'application/octet-stream' }))
+    await page.goto(base + 'state.html')
+    await page.waitForFunction(() => !document.querySelector('[data-live=flip]').inert)
+    await page.locator('.flip').click()
+    assert.equal(await page.evaluate(() => document.documentElement.className), 'day')
+    assert.equal(await page.locator('#find').isVisible(), !missing)
+    await page.context().close()
+  }
 })
 await check('a wrong address shows the way back, however deep', async () => {
   const page = await open('a/b/c')
@@ -86,6 +179,7 @@ await check('a wrong address shows the way back, however deep', async () => {
 await check('the pages can be read without JavaScript', async () => {
   const page = await open('state.html', { javaScriptEnabled: false })
   assert((await page.locator('main').innerText()).includes('State and signals'))
+  assert.equal(await page.locator('[data-live]:not([inert])').count(), 0, 'a button that does nothing can be clicked')
 })
 // The wrong address itself is reported as an error, which is right.
 assert.deepEqual([...new Set(wrong)].filter(w => !w.startsWith('a/b/c')), [])

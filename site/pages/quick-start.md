@@ -74,7 +74,7 @@ blood build hello --release --cdylib \
   --target wasm32-unknown-unknown -o app.wasm
 ```
 
-Save [varney.js](varney.js) next to it, and add an `index.html`:
+Save [varney.js](../../varney/js/varney.js) next to it, and add an `index.html`:
 
 ```html
 <div id="app"></div>

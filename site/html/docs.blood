@@ -1,0 +1,163 @@
+namespace html
+
+@derive(bind.Pack, std.Json) struct Link { text: str, href: str }
+
+/// Part of a text. `kind` is `h1`, `h2`, `p`, `ul`, `table`, `code`, `rule` or `tip`. Lists have
+/// an entry in `rows` for each item, and tables one for each row, the first with the headings.
+@derive(bind.Pack, std.Json) struct Block { kind: str, id: str, text: Vec<Span>, rows: Vec<Vec<Vec<Span>>> }
+
+/// A page of the docs, the `at`th of `pages`.
+@derive(bind.Pack, std.Json) pub struct Docs { at: u64, pages: Vec<Link>, repo: str, source: str, blocks: Vec<Block>, toc: Vec<Link> }
+
+impl varney.Component for Docs {
+    fn name() -> str { "Docs" }
+    fn draw(d: Docs, mut ui: varney.Ui) {
+        ui.a("Skip to the text", class: "away skip", href: "#main") { _ => }
+        ui.el("header", class: "docs-top") { mut ui =>
+            ui.div() { mut ui =>
+                ui.el("a", class: "home") { mut ui =>
+                    ui.attr("href", "index.html")
+                    ui.attr("aria-label", "Varney home")
+                    picture(mut ui, "art/icon.svg", width: 48, height: 48)
+                    wordmark(mut ui)
+                }
+                live(mut ui, "search", parts.Search {})
+                live(mut ui, "flip", parts.Flip {})
+            }
+        }
+        ui.el("details", class: "menu") { mut ui =>
+            ui.leaf("summary", "All pages")
+            pages(mut ui, d, "All pages")
+        }
+        ui.div(class: "docs") { mut ui =>
+            pages(mut ui, d, "Docs")
+            ui.el("main", id: "main") { mut ui =>
+                ui.el("article", class: "text") { mut ui => for b in d.blocks { block(mut ui, b) } }
+                if d.at == 0 { done(mut ui) } else { around(mut ui, d) }
+                ui.el("p", class: "source") { mut ui => ui.a("Improve this page", href: d.source.clone()) { _ => } }
+            }
+            ui.el("nav", class: "toc") { mut ui =>
+                ui.attr("aria-label", "On this page")
+                ui.p("On this page")
+                for l in d.toc { ui.a(l.text, href: l.href.clone()) { _ => } }
+                picture(mut ui, "art/shades.svg", class: "in-day")
+                picture(mut ui, "art/idle.svg", class: "in-night")
+            }
+        }
+    }
+}
+
+fn pages(mut ui: varney.Ui, d: Docs, label: str) {
+    ui.el("nav", class: "pages") { mut ui =>
+        ui.attr("aria-label", label)
+        for i in 0..d.pages.len() { page_link(mut ui, d.pages[i], i == d.at) }
+        ui.a("GitHub", href: d.repo.clone()) { _ => }
+    }
+}
+
+fn page_link(mut ui: varney.Ui, l: Link, here: bool) {
+    ui.el("a") { mut ui =>
+        ui.attr("href", l.href)
+        if here { ui.attr("aria-current", "page") }
+        ui.text(l.text)
+    }
+}
+
+fn block(mut ui: varney.Ui, b: Block) {
+    match b.kind {
+        "h1" | "h2" | "p" => ui.el(b.kind) { mut ui =>
+            if b.id.len() > 0 { ui.attr("id", b.id) }
+            spans(mut ui, b.text)
+        }
+        "ul" => ui.ul() { mut ui => for item in b.rows { ui.li() { mut ui => spans(mut ui, item[0]) } } }
+        "table" => table(mut ui, b.rows)
+        "code" => code(mut ui, b.text, true)
+        "rule" => note(mut ui, b.text, "art/scorched.svg", 84, 93)
+        "tip" => note(mut ui, b.text, "art/bat.svg", 96, 54)
+        _ => assert false
+    }
+}
+
+fn table(mut ui: varney.Ui, rows: Vec<Vec<Vec<Span>>>) {
+    ui.div(class: "wide") { mut ui =>
+        ui.attr("tabindex", "0")
+        ui.el("table") { mut ui =>
+            ui.el("thead") { mut ui => ui.tr() { mut ui =>
+                for cell in rows[0] { ui.el("th") { mut ui => ui.attr("scope", "col"); spans(mut ui, cell) } }
+            } }
+            ui.el("tbody") { mut ui => for i in 1..rows.len() { ui.tr() { mut ui =>
+                for cell in rows[i] { ui.td() { mut ui => spans(mut ui, cell) } }
+            } } }
+        }
+    }
+}
+
+fn note(mut ui: varney.Ui, text: Vec<Span>, art: str, width: u64, height: u64) {
+    ui.div(class: "note") { mut ui =>
+        picture(mut ui, art, width: width, height: height)
+        ui.el("p") { mut ui => spans(mut ui, text) }
+    }
+}
+
+/// The end of the first page.
+fn done(mut ui: varney.Ui) {
+    ui.div(class: "done") { mut ui =>
+        picture(mut ui, "art/sip.svg", alt: "Varney sipping from a juice box", width: 135, height: 140)
+        ui.div() { mut ui => ui.el("p") { mut ui =>
+            ui.leaf("strong", "Both counters count? Nice.")
+            ui.a("Next, get to know state and signals", href: "state.html") { _ => }
+            ui.text(", or go straight to ")
+            ui.a("lists", href: "lists.html") { _ => }
+            ui.text(".")
+        } }
+    }
+}
+
+/// The end of the others.
+fn around(mut ui: varney.Ui, d: Docs) {
+    ui.el("nav", class: "around") { mut ui =>
+        ui.attr("aria-label", "Next pages")
+        let before = d.pages[d.at - 1]
+        ui.a("Back: ${before.text}", href: before.href.clone()) { _ => }
+        if d.at + 1 < d.pages.len() {
+            let after = d.pages[d.at + 1]
+            ui.a("Next: ${after.text}", href: after.href.clone()) { _ => }
+        }
+    }
+}
+
+fn plain(text: str) -> Span { Span { kind: "", text: text.clone() } }
+
+test "every kind of block and text" {
+    let use: Vec<Span> = [plain("Use "), Span { kind: "code", text: "<b>" }]
+    let bold: Vec<Span> = [Span { kind: "strong", text: "", inside: use.clone() }, Span { kind: "em", text: "", inside: [plain("now")] }]
+    let link: Vec<Span> = [Span { kind: "link", text: "", href: "a.html#b", inside: use.clone() }]
+    let pages: Vec<Link> = [Link { text: "One", href: "one.html" }, Link { text: "Two", href: "two.html" }, Link { text: "Three", href: "three.html" }]
+    let html = varney.Root.new(Docs { at: 1, pages, repo: "r", source: "s", toc: [Link { text: "Use it", href: "#use" }], blocks: [
+        Block { kind: "h1", id: "", text: [plain("Title")], rows: [] }
+        Block { kind: "h2", id: "use", text: use.clone(), rows: [] }
+        Block { kind: "p", id: "", text: bold, rows: [] }
+        Block { kind: "ul", id: "", text: [], rows: [[link], [use.clone()]] }
+        Block { kind: "table", id: "", text: [], rows: [[use.clone()], [use.clone()]] }
+        Block { kind: "code", id: "", text: [Span { kind: "k", text: "let" }, plain(" x")], rows: [] }
+        Block { kind: "rule", id: "", text: [plain("Always.")], rows: [] }
+        Block { kind: "tip", id: "", text: [plain("Maybe.")], rows: [] }
+    ] }).html()
+    for part in [
+        "<h1>Title</h1>"
+        "<h2 id=\"use\">Use <code>&lt;b&gt;</code></h2>"
+        "<p><strong>Use <code>&lt;b&gt;</code></strong><em>now</em></p>"
+        "<ul><li><a href=\"a.html#b\">Use <code>&lt;b&gt;</code></a></li><li>Use <code>"
+        "<th scope=\"col\">Use <code>&lt;b&gt;</code></th>"
+        "<td>Use <code>&lt;b&gt;</code></td>"
+        "<code><span class=\"k\">let</span> x</code>"
+        "art/scorched.svg"
+        "<p>Always.</p>"
+        "art/bat.svg"
+        "<p>Maybe.</p>"
+        "<a href=\"two.html\" aria-current=\"page\">Two</a>"
+        "Back: One"
+        "Next: Three"
+        "<a href=\"#use\">Use it</a>"
+    ] { assert html.contains(part) }
+}

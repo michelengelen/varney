@@ -1,0 +1,43 @@
+namespace parts
+
+/// Switches between day and night. Both names are drawn, and the style sheet shows the right one,
+/// so that this is right before anything runs.
+@derive(bind.Pack) pub struct Flip {}
+
+impl varney.Component for Flip {
+    fn name() -> str { "Flip" }
+    fn draw(_c: Flip, mut ui: varney.Ui) {
+        ui.el("button", class: "flip") { mut ui =>
+            ui.attr("type", "button")
+            ui.on_click { mut ui => ui.send("flip", "") }
+            ui.span("Switch to ", class: "away")
+            ui.span("Day", class: "in-night")
+            ui.span("Night", class: "in-day")
+        }
+    }
+}
+
+/// Copies the code next to it.
+@derive(bind.Pack) pub struct Copy {}
+
+impl varney.Component for Copy {
+    fn name() -> str { "Copy" }
+    fn draw(_c: Copy, mut ui: varney.Ui) {
+        let copied = ui.use_state(false)
+        // The page says when the text is on the clipboard, and a little later that this was long enough.
+        ui.on_message("copied") { mut ui, yes => copied.set(mut ui, yes == "yes") }
+
+        ui.button(if copied.value { "Copied" } else { "Copy" }, class: "copy", kind: "button") { mut ui =>
+            ui.send("copy", "")
+        }
+    }
+}
+
+test "copy says when it is done" {
+    let r = varney.Root.new(Copy {})
+    assert r.click("Copy") && r.html().contains(">Copy<")
+    r.message("copied", "yes")
+    assert r.html().contains(">Copied<")
+    r.message("copied", "no")
+    assert r.html().contains(">Copy<")
+}

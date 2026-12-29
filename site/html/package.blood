@@ -1,0 +1,2 @@
+/// Draws the pages of the website as HTML. Only `site/build.mjs` runs it.
+Package { name: "html", caps: [], deps: [Dep { name: "varney", caps: [] }, Dep { name: "parts", caps: [] }], ffi: Ffi { symbols: ["docs", "home", "lost"] } }

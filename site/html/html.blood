@@ -1,0 +1,72 @@
+namespace html
+
+/// Draws a page. `data` starts with what it is made of, `size` bytes of JSON, and gets the HTML if
+/// that fits. Returns how long the HTML is, or 0 when the JSON does not fit the type.
+fn print<P: varney.Component + bind.Pack + std.Json>(size: u64, mut data: [u8]) -> u64 {
+    let text = std.text.from_utf8_slice(data[0..size]) catch { _ => return 0 }
+    let page = std.json.decode<P>(text) catch { _ => return 0 }
+    let html = varney.Root.new(page).html()
+    if html.len() <= data.len() { let _ = std.slice.copy_bytes(mut data, html) }
+    html.len()
+}
+
+@export("docs") pub fn docs(size: u64, mut data: [u8]) -> u64 { print<Docs>(size, mut data) }
+@export("home") pub fn home(size: u64, mut data: [u8]) -> u64 { print<Home>(size, mut data) }
+@export("lost") pub fn lost(size: u64, mut data: [u8]) -> u64 { print<Lost>(size, mut data) }
+
+// ── What several pages have ─────────────────────────────────────────────────────────────────
+
+/// A part that does something. It is drawn like the rest, and `site.js` mounts it again in the
+/// browser. Until then it is inert, so that nobody clicks a button that does nothing yet.
+fn live<C: varney.Component + bind.Pack>(mut ui: varney.Ui, name: str, part: C) {
+    ui.div() { mut ui =>
+        ui.attr("data-live", name)
+        ui.attr("inert", "")
+        ui.put(part)
+    }
+}
+
+struct Look { class: str = "", alt: str = "", width: u64 = 0, height: u64 = 0 }
+
+/// A picture. Without an `alt` it says nothing that the text does not say.
+fn picture(mut ui: varney.Ui, src: str, l: Look = Look {}) {
+    ui.el("img") { mut ui =>
+        if l.class.len() > 0 { ui.attr("class", l.class) }
+        ui.attr("src", src)
+        ui.attr("alt", l.alt)
+        if l.width > 0 { ui.attr("width", "${l.width}"); ui.attr("height", "${l.height}") }
+    }
+}
+
+/// The name in pixels, one for each time of day.
+fn wordmark(mut ui: varney.Ui) {
+    picture(mut ui, "art/wordmark-light.svg", class: "wordmark in-night")
+    picture(mut ui, "art/wordmark-dark.svg", class: "wordmark in-day")
+}
+
+/// A piece of text: plain, `code`, one of the colors for code, or `strong`, `em` and `link`, which
+/// have more pieces inside.
+@derive(bind.Pack, std.Json) struct Span { kind: str, text: str, href: str = "", inside: Vec<Span> = [] }
+
+fn spans(mut ui: varney.Ui, all: Vec<Span>) {
+    for s in all {
+        match s.kind {
+            "" => ui.text(s.text)
+            "code" => ui.leaf("code", s.text)
+            // With `begin` and not a block, since this function calls itself.
+            "strong" | "em" => if ui.begin(s.kind) { spans(mut ui, s.inside); ui.end() }
+            "link" => if ui.begin("a") { ui.attr("href", s.href); spans(mut ui, s.inside); ui.end() }
+            _ => ui.span(s.text, class: s.kind.clone())
+        }
+    }
+}
+
+fn code(mut ui: varney.Ui, lines: Vec<Span>, copy: bool) {
+    ui.div(class: "code") { mut ui =>
+        ui.el("pre") { mut ui =>
+            ui.attr("tabindex", "0")
+            ui.el("code") { mut ui => spans(mut ui, lines) }
+        }
+        if copy { live(mut ui, "copy", parts.Copy {}) }
+    }
+}

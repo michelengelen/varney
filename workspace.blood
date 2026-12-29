@@ -1,4 +1,4 @@
 Workspace {
-    members: ["varney", "readme", "mistakes", "demo", "table", "fuzz", "bench", "site/counters"]
+    members: ["varney", "readme", "mistakes", "demo", "table", "fuzz", "bench", "site/parts", "site/live", "site/html"]
     toolchain: "0.0.23"
 }

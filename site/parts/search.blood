@@ -1,0 +1,146 @@
+namespace parts
+
+/// Something to find: a heading, the page it is on, and all of its text in small letters.
+@derive(bind.Pack) struct Entry { page: str, title: str, href: str, find: str }
+
+/// Searches the docs. The index is only loaded when somebody is about to use it.
+@derive(bind.Pack) pub struct Search {}
+
+impl varney.Component for Search {
+    fn name() -> str { "Search" }
+    fn draw(_c: Search, mut ui: varney.Ui) {
+        let all = ui.use_state<Vec<Entry>>([])
+        let asked = ui.use_state("")
+        let open = ui.use_state(false)
+        // The result the arrow keys are at, from 1 on. At 0 there is none.
+        let at = ui.use_state(0u64)
+        ui.on_message("index") { mut ui, text => all.set(mut ui, entries(text)) }
+        ui.use_effect(at.value) { mut ui => if at.value > 0 { ui.send("show", "found-${at.value}") } }
+
+        // Also known while the list is closed, so that Enter works there too.
+        let words = words_of(asked.value)
+        let hits = matches(all.value, words)
+        let shown = open.value && all.value.len() > 0 && words.len() > 0
+        ui.on_message("close") { mut ui, _ => open.set(mut ui, false); at.set(mut ui, 0) }
+
+        ui.el("form", class: "search") { mut ui =>
+            ui.attr("role", "search")
+            ui.on_submit { mut ui =>
+                if hits.len() == 0 { return }
+                ui.send("go", hits[0].href)
+                open.set(mut ui, false)
+            }
+            // The focus may only have moved to a result. The page looks where it is now, and closes the list if it left.
+            ui.on("focusout") { mut ui, _ => ui.send("left", "") }
+
+            ui.el("label", class: "away") { mut ui =>
+                ui.attr("for", "find")
+                ui.text("Search the docs")
+            }
+            ui.el("input", id: "find") { mut ui =>
+                ui.attr("type", "search")
+                ui.attr("placeholder", "Search the docs")
+                ui.attr("autocomplete", "off")
+                ui.attr("role", "combobox")
+                ui.attr("aria-autocomplete", "list")
+                ui.attr("aria-controls", "found")
+                ui.attr("aria-expanded", if shown && hits.len() > 0 { "true" } else { "false" })
+                ui.attr("aria-activedescendant", if at.value > 0 { "found-${at.value}" } else { "" })
+                ui.attr("value", asked.value)
+                ui.on("focus") { mut ui, _ => if all.value.len() == 0 { ui.send("load", "") } }
+                ui.on_input { mut ui, text =>
+                    asked.set(mut ui, text.clone())
+                    open.set(mut ui, true)
+                    at.set(mut ui, 0)
+                }
+                ui.on("keydown") { mut ui, e =>
+                    match e.key {
+                        "Escape" => { open.set(mut ui, false); at.set(mut ui, 0) }
+                        "ArrowDown" => {
+                            ui.prevent_default()
+                            open.set(mut ui, true)
+                            at.set(mut ui, std.num.min(at.value + 1, hits.len()))
+                        }
+                        // Opened as a link, so that a new tab or window can be asked for as usual.
+                        "Enter" => if at.value > 0 {
+                            ui.prevent_default()
+                            ui.send("open", "found-${at.value}${if e.meta { " meta" } else { "" }}${if e.ctrl { " ctrl" } else { "" }}${if e.shift { " shift" } else { "" }}")
+                        }
+                        "ArrowUp" => { ui.prevent_default(); if at.value > 0 { at.set(mut ui, at.value - 1) } }
+                        _ => {}
+                    }
+                }
+            }
+            ui.ul(class: "found", id: "found") { mut ui =>
+                ui.attr("aria-label", "Results")
+                ui.attr("role", if shown && hits.len() > 0 { "listbox" } else { "list" })
+                // A list that scrolls would be a stop for the Tab key.
+                ui.attr("tabindex", "-1")
+                if !shown { ui.attr("hidden", "") }
+                // Or the field would lose the focus, and the list would be gone before the click arrives.
+                ui.on("mousedown") { mut ui, _ => ui.prevent_default() }
+                ui.on_click { mut ui => open.set(mut ui, false); at.set(mut ui, 0) }
+                if shown { for i in 0..hits.len() { result(mut ui, hits[i], i + 1, at.value == i + 1) } }
+                if shown && hits.len() == 0 { ui.li() { mut ui => ui.p("Nothing found. Try a shorter word.") } }
+            }
+        }
+    }
+}
+
+fn result(mut ui: varney.Ui, e: Entry, n: u64, chosen: bool) {
+    ui.li() { mut ui =>
+        ui.attr("role", "none")
+        ui.el("a", id: "found-$n") { mut ui =>
+            ui.attr("href", e.href)
+            ui.attr("role", "option")
+            ui.attr("tabindex", "-1")
+            ui.attr("aria-selected", if chosen { "true" } else { "false" })
+            ui.text(e.title)
+            ui.leaf("small", e.page)
+        }
+    }
+}
+
+/// One entry in each line, its four texts with tabs between them.
+fn entries(index: str) -> Vec<Entry> {
+    let all: Vec<Entry> = []
+    for line in index.split("\n") {
+        let texts = [text.clone() for text in line.split("\t")]
+        if texts.len() == 4 { all.push(Entry { page: texts[0].clone(), title: texts[1].clone(), href: texts[2].clone(), find: texts[3].clone() }) }
+    }
+    all
+}
+
+/// Knows no capitals beyond A to Z. Their tables would be a tenth of the file. The space that does not
+/// break is not white space to Blood, but on a Mac it is easily typed by accident.
+fn words_of(asked: str) -> Vec<str> {
+    let plain = std.text.ascii_lower_str(asked).replace("\u{a0}", " ")
+    [word.clone() for word in plain.split_whitespace()]
+}
+
+/// The best eight entries that have every word. The more of the words are in the heading or the name
+/// of the page, the better.
+fn matches(all: Vec<Entry>, words: Vec<str>) -> Vec<Entry> {
+    let best: Vec<Entry> = []
+    if words.len() == 0 { return best }
+    let having = [e.clone() for e in all if words.all({ word => e.find.contains(word) })]
+    let wanted = words.len() + 1
+    while wanted > 0 && best.len() < having.len() && best.len() < 8 {
+        wanted -= 1
+        for e in having {
+            let head = std.text.ascii_lower_str("${e.page} ${e.title}")
+            if best.len() < 8 && words.filter({ word => head.contains(word) }).len() == wanted { best.push(e.clone()) }
+        }
+    }
+    best
+}
+
+test "headings come first, and every word counts" {
+    let all = entries("Lists\tSort\tlists.html#sort\tlists sort a list\nState\tState\tstate.html\tstate is what a list sorts\n\n")
+    assert all.len() == 2
+    let hits = matches(all, words_of(" A \u{a0}sort\t"))
+    assert hits.len() == 2 && hits[0].href == "lists.html#sort"
+    assert matches(all, words_of("STATE"))[0].title == "State"
+    assert matches(all, words_of("sort state")).len() == 1
+    assert matches(all, words_of("zebra")).len() == 0
+}

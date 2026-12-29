@@ -20,6 +20,12 @@
   --town: url(scene/town-day.svg);
 }
 .night .in-day, .day .in-night { display: none }
+/* Only marks where a live part goes. */
+[data-live] { display: contents }
+[data-live][hidden] { display: none }
+/* Not mounted after half a second? Then show that it does nothing yet. */
+[inert] :is(.flip, .search, .counter button) { animation: waiting 0s .5s forwards }
+@keyframes waiting { to { opacity: .5 } }
 
 * { box-sizing: border-box }
 html { scroll-behavior: smooth; -webkit-text-size-adjust: 100% }
@@ -121,7 +127,8 @@ pre code { font: inherit }
 .search input::placeholder { color: var(--soft); opacity: 1 }
 .found { position: absolute; z-index: 5; top: calc(100% + 6px); right: 0; width: min(420px, 100vw - 64px); max-height: 60vh; overflow: auto; margin: 0; padding: 8px; border: 2px solid var(--text); background: var(--page); list-style: none; font-size: 16px; line-height: 1.4 }
 .found a { display: block; padding: 10px 12px; color: var(--text); text-decoration: none }
-.found a:hover, .found a:focus-visible { background: var(--raise); outline-offset: -3px }
+.found a:hover, .found [aria-selected="true"] { background: var(--raise) }
+.found [aria-selected="true"] { outline: 3px solid var(--link); outline-offset: -3px }
 .found small { display: block; color: var(--soft); font-size: 15px }
 .found p { margin: 0; padding: 10px 12px }
 

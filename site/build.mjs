@@ -1,8 +1,14 @@
-// Builds the website into docs/: node pack.mjs counters && node site/build.mjs [--url https://example.org]
+// Builds the website into docs/: npm run site, or with an address: npm run site -- --url https://example.org
 // Everything in docs/ is plain files with relative links, so any web server can serve it from anywhere.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+//
+// The pages are Varney components, see `html/`. This script reads the texts, has them drawn, and
+// puts the head of the page around them, since Varney only draws what is in the body.
+//
+// A text can have a title, headings with ##, paragraphs, lists with -, tables, code, and the notes
+// `> [!rule]` and `> [!tip]`. In them: **bold**, *italics*, `code` and links. Anything else stops the build.
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { Marked } from 'marked'
+import { lexer } from 'marked'
 
 const here = import.meta.dirname, root = join(here, '..'), out = join(root, 'docs')
 const url = process.argv[process.argv.indexOf('--url') + 1 || Infinity]?.replace(/\/$/, '')
@@ -14,54 +20,116 @@ const PAGES = [
 const REPO = 'https://github.com/michelengelen/varney'
 
 const escape = text => text.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
-const plain = html => html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
-const slug = text => plain(text).toLowerCase().replace(/^\d+\.\s*/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+const slug = text => text.toLowerCase().replace(/^\d+\.\s*/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 
-// Colors for code: comments, strings, keywords, types.
+// Colors for code: `c` for comments, `s` strings, `k` keywords, `t` types.
 const KEYWORDS = {
   blood: /^(pub|struct|impl|for|in|fn|let|mut|if|else|return|test|assert)$/,
   js: /^(import|from|const|let|await|async|if|for|of|new)$/,
 }
 KEYWORDS.html = KEYWORDS.js
 const TYPES = /^(str|bool|[iu](8|16|32|64))$/
+const piece = (kind, text, inside = [], href = '') => ({ kind, text, href, inside })
 function color(code, lang) {
-  if (!KEYWORDS[lang]) return escape(code)
-  return code.replace(/(\/\/[^\n]*)|("(?:[^"\\\n]|\\.)*"|'[^'\n]*'|`[^`]*`)|(@?[A-Za-z_]\w*)|([\s\S])/g, (all, comment, string, word) => {
-    const kind = comment ? 'c' : string ? 's' : word && KEYWORDS[lang].test(word) ? 'k' : word && lang === 'blood' && (word[0] === '@' || TYPES.test(word)) ? 't' : null
-    return kind ? `<span class="${kind}">${escape(all)}</span>` : escape(all)
-  })
-}
-const block = (code, lang, copy = true) =>
-  `<div class="code"><pre tabindex="0"><code>${color(code.replace(/^<!-- given: .* -->\n/gm, '').trimEnd(), lang)}</code></pre>${copy ? '<button class="copy" type="button">Copy</button>' : ''}</div>\n`
-
-const NOTES = { rule: ['scorched', 84, 93], tip: ['bat', 96, 54] }
-function render(source) {
-  const toc = []
-  const marked = new Marked({
-    renderer: {
-      code({ text, lang = '' }) {
-        const [name, kind] = lang.split(' ')
-        return kind === 'hidden' ? '' : block(text, name)
-      },
-      heading({ tokens, depth }) {
-        const html = this.parser.parseInline(tokens)
-        if (depth !== 2) return `<h${depth}>${html}</h${depth}>\n`
-        const id = slug(html)
-        toc.push({ id, title: plain(html).replace(/^\d+\.\s*/, '') })
-        return `<h2 id="${id}">${html}</h2>\n`
-      },
-      blockquote({ tokens }) {
-        const html = this.parser.parse(tokens), [, kind, rest] = html.match(/^<p>\[!(\w+)\]\s*([\s\S]*)<\/p>\s*$/)
-        const [art, w, h] = NOTES[kind]
-        return `<div class="note"><img src="art/${art}.svg" alt="" width="${w}" height="${h}"><p>${rest}</p></div>\n`
-      },
-    },
-  })
-  return { html: marked.parse(source).replaceAll('<table>', '<div class="wide" tabindex="0"><table>').replaceAll('</table>', '</table></div>').replaceAll('<th>', '<th scope="col">'), toc }
+  if (!KEYWORDS[lang]) return [piece('', code)]
+  const pieces = []
+  for (const [all, comment, string, word] of code.matchAll(/(\/\/[^\n]*)|("(?:[^"\\\n]|\\.)*"|'[^'\n]*'|`[^`]*`)|(@?[A-Za-z_]\w*)|[\s\S]/g)) {
+    const kind = comment ? 'c' : string ? 's' : word && KEYWORDS[lang].test(word) ? 'k' : word && lang === 'blood' && (word[0] === '@' || TYPES.test(word)) ? 't' : ''
+    if (!kind && pieces.at(-1)?.kind === '') pieces.at(-1).text += all
+    else pieces.push(piece(kind, all))
+  }
+  return pieces
 }
 
-const FLIP = '<button class="flip" type="button"><span class="away">Switch to </span><span class="in-night">Day</span><span class="in-day">Night</span></button>'
-const page = ({ file, title, about, body, head = '' }) => `<!doctype html>
+// The pages link to files of the repository, so that their links also work on GitHub. Here each one
+// gets its address on the site.
+const PLACES = { '../../varney/js/varney.js': 'varney.js' }
+function address(href) {
+  if (/^(https?:|#)/.test(href)) return href
+  const [file, id] = href.split('#'), name = file.replace(/\.md$/, '')
+  const to = PLACES[file] ?? (name !== file && PAGES.some(([page]) => page === name) ? `${name}.html` : null)
+  if (!to) throw new Error(`A page links to ${href}. Link to another page as name.md, or add the file to PLACES.`)
+  return id ? `${to}#${id}` : to
+}
+
+// Markdown to the blocks that `html/docs.blood` draws. Only what the pages use, and anything else is an error.
+const unknown = token => { throw new Error(`The site can't show this yet: ${token.type} in "${token.raw.trim()}". See the top of site/build.mjs for what it can.`) }
+const block = (kind, text = [], rows = [], id = '') => ({ kind, id, text, rows })
+const inline = tokens => tokens.flatMap(token => {
+  switch (token.type) {
+    case 'text':
+      if (token.tokens) return inline(token.tokens)
+      // Would be shown as it is written.
+      if (/&(#\d+|#x[\da-f]+|[a-z]\w*);/i.test(token.text)) unknown(token)
+      return piece('', token.text)
+    case 'escape': return piece('', token.text)
+    case 'codespan': return piece('code', token.text)
+    case 'strong': case 'em': return piece(token.type, '', inline(token.tokens))
+    case 'link': return piece('link', '', inline(token.tokens), address(token.href))
+    default: return unknown(token)
+  }
+})
+function blocks(source) {
+  return lexer(source).flatMap(token => {
+    switch (token.type) {
+      case 'space': return []
+      case 'paragraph': return block('p', inline(token.tokens))
+      case 'heading': {
+        if (token.depth > 2) unknown(token)
+        const text = inline(token.tokens)
+        return block(`h${token.depth}`, text, [], token.depth === 2 ? slug(said(text)) : '')
+      }
+      case 'list':
+        if (token.ordered || token.items.some(item => item.task || item.loose)) unknown(token)
+        return block('ul', [], token.items.map(item => [inline(item.tokens)]))
+      case 'table': return block('table', [], [token.header, ...token.rows].map(row => row.map(cell => inline(cell.tokens))))
+      case 'code': {
+        const [lang, kind] = (token.lang ?? '').split(' ')
+        return kind === 'hidden' ? [] : block('code', color(token.text.replace(/^<!-- given: .* -->\n/gm, '').trimEnd(), lang))
+      }
+      case 'blockquote': {
+        const [only, more] = token.tokens
+        if (more || only.type !== 'paragraph') unknown(token)
+        const [start, ...others] = inline(only.tokens)
+        const [, kind, text] = start.text.match(/^\[!(rule|tip)\]\s*([\s\S]*)$/) ?? unknown(token)
+        return block(kind, [...text ? [piece('', text)] : [], ...others])
+      }
+      default: return unknown(token)
+    }
+  })
+}
+const said = pieces => pieces.map(p => p.text + said(p.inside)).join('')
+const plain = ({ text, rows }) => [text, ...rows.flat()].map(said).join(' ')
+
+// The parts are built before this runs. An old one would quietly bring back an old site.
+const changed = Math.max(...['varney', 'site/parts', 'site/live', 'site/html'].flatMap(folder => readdirSync(join(root, folder)).filter(f => f.endsWith('.blood')).map(f => statSync(join(root, folder, f)).mtimeMs)))
+for (const app of ['live', 'html']) {
+  const file = join(root, `dist/${app}.wasm`)
+  if (!existsSync(file) || statSync(file).mtimeMs < changed) throw new Error(`dist/${app}.wasm is missing or older than its source: npm run site`)
+}
+
+// The drawings. `html.wasm` has an export for each kind of page.
+const { exports: html } = (await WebAssembly.instantiate(readFileSync(join(root, 'dist/html.wasm')), {})).instance
+html.__wasm_call_ctors?.()
+let room = 1 << 20, at = Number(html.blood_alloc(room, 16))
+function draw(kind, data) {
+  const json = new TextEncoder().encode(JSON.stringify(data))
+  for (;;) {
+    let size = 0
+    if (json.length <= room) {
+      new Uint8Array(html.memory.buffer).set(json, at)
+      size = Number(html[kind](BigInt(json.length), at, room))
+      if (!size) throw new Error(`The data for a ${kind} page does not fit the type in site/html`)
+      if (size <= room) return new TextDecoder().decode(new Uint8Array(html.memory.buffer, at, size))
+    }
+    html.blood_free(at, room)
+    room = Math.max(size, json.length, room * 2)
+    at = Number(html.blood_alloc(room, 16))
+  }
+}
+
+// With `live`, the page has parts that do something.
+const page = ({ file, title, about, body, head = '', live = true }) => `<!doctype html>
 <html lang="en" class="night">
 <head>
 <meta charset="utf-8">
@@ -76,90 +144,62 @@ document.documentElement.className = t === 'day' || t === 'night' ? t : matchMed
 </script>
 <link rel="icon" href="art/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
-<script src="site.js" defer></script>
-</head>
+${live ? '<link rel="preload" href="live.wasm" as="fetch" type="application/wasm" crossorigin>\n<link rel="modulepreload" href="varney.js">\n<script src="site.js" type="module"></script>\n' : ''}</head>
 <body>
 ${body}
 </body>
 </html>
 `
 
-rmSync(out, { recursive: true, force: true })
-mkdirSync(out, { recursive: true })
-const write = (file, text) => writeFileSync(join(out, file), text)
-for (const [from, to] of [['art', 'art'], ['site/scene', 'scene'], ['site/fonts', 'fonts'], ['site/style.css', 'style.css'], ['site/site.js', 'site.js'], ['varney/js/varney.js', 'varney.js']]) cpSync(join(root, from), join(out, to), { recursive: true })
-if (!existsSync(join(root, 'dist/counters.wasm'))) throw new Error('Build the counters first: node pack.mjs counters')
-cpSync(join(root, 'dist/counters.wasm'), join(out, 'counters.wasm'))
-write('.nojekyll', '')
+// Everything is made before docs/ is touched, so that a mistake in a text leaves the old site as it is.
+const files = new Map([['.nojekyll', '']]), write = (file, text) => files.set(file, text)
 
 // Home. The component and the numbers come from where they are really used.
-const counter = read('site/counters/counters.blood').match(/@derive\(bind\.Pack\) pub struct Counter[\s\S]*?\n}\n\n(?=@derive)/)[0]
+const counter = read('site/parts/counters.blood').match(/@derive\(bind\.Pack\) pub struct Counter [\s\S]*?\nimpl [\s\S]*?\n}\n/)[0].trimEnd()
 const cells = line => line.split('|').slice(2, -1).map(cell => cell.trim())
 const table = read('README.md').split('\n'), names = cells(table.find(line => line.startsWith('| | Plain JS')))
 const times = cells(table.find(line => line.startsWith('| **Average, against plain JS**'))).map(parseFloat), most = Math.max(...times)
-const race = names.map((name, i) => [name.replace(/ [\d.]+$/, ''), times[i]]).filter(([name]) => name !== 'Tuned JS')
-  .map(([name, time]) => `<li${name === 'Varney' ? ' class="us"' : ''}><span>${name}</span><i style="--of:${(time / most).toFixed(4)}"></i>${time.toFixed(2)}</li>`).join('\n')
+const race = names.map((name, i) => ({ name: name.replace(/ [\d.]+$/, ''), time: times[i].toFixed(2), share: (times[i] / most).toFixed(4) })).filter(({ name }) => name !== 'Tuned JS')
 write('index.html', page({
   file: 'index.html', title: 'Varney, a UI library for Blood',
   about: 'Write components for the Blood language the way you would in React. Only the ones whose data changed run again.',
-  body: read('site/home.html').replace('{{flip}}', FLIP).replace('{{counter}}', () => block(counter, 'blood', false)).replace('{{race}}', race).trimEnd(),
+  body: draw('home', { repo: REPO, counter: color(counter, 'blood'), race }),
 }))
 
 // Docs.
 const search = []
+const pages = PAGES.map(([name, text]) => ({ text, href: `${name}.html` }))
 PAGES.forEach(([name, title], i) => {
-  const { html, toc } = render(read(`site/pages/${name}.md`)), file = `${name}.html`
-  const about = plain(html.match(/<\/h1>\s*<p>([\s\S]*?)<\/p>/)[1])
-  const parts = html.split(/(?=<h2 id=)/)
-  parts.forEach((part, k) => search.push({ page: title, title: k ? toc[k - 1].title : title, href: k ? `${file}#${toc[k - 1].id}` : file, find: `${title} ${plain(part)}`.toLowerCase().replace(/copy(?=\n|$)/g, '').replace(/\s+/g, ' ') }))
-  const links = PAGES.map(([n, t]) => `<a href="${n}.html"${n === name ? ' aria-current="page"' : ''}>${t}</a>`).join('\n') + `\n<a href="${REPO}">GitHub</a>`
-  const before = PAGES[i - 1], after = PAGES[i + 1]
-  const end = i === 0
-    ? '<div class="done"><img src="art/sip.svg" alt="Varney sipping from a juice box" width="135" height="140"><div><p><strong>Both counters count? Nice.</strong><a href="state.html">Next, get to know state and signals</a>, or go straight to <a href="lists.html">lists</a>.</p></div></div>'
-    : `<nav class="around" aria-label="Next pages">${before ? `<a href="${before[0]}.html">Back: ${before[1]}</a>` : ''}${after ? `<a href="${after[0]}.html">Next: ${after[1]}</a>` : ''}</nav>`
+  const file = `${name}.html`, toc = []
+  let all
+  try { all = blocks(read(`site/pages/${name}.md`)) } catch (error) { throw new Error(`site/pages/${name}.md: ${error.message}`) }
+  if (all[0].kind !== 'h1' || all[1].kind !== 'p') throw new Error(`${name}.md has to start with its title and a paragraph`)
+  // One entry for the start of the page and one for each heading, with everything up to the next.
+  let entry
+  for (const b of all) {
+    if (b.id) {
+      if (toc.some(({ href }) => href === `#${b.id}`)) throw new Error(`${name}.md has two headings that become #${b.id}`)
+      toc.push({ text: plain(b).replace(/^\d+\.\s*/, ''), href: `#${b.id}` })
+    }
+    if (b.id || !entry) search.push(entry = b.id ? [title, toc.at(-1).text, `${file}#${b.id}`, title] : [title, title, file, title])
+    entry[3] += ` ${plain(b)}`
+  }
   write(file, page({
-    file, title: `${title} | Varney`, about,
-    body: `<a class="away skip" href="#main">Skip to the text</a>
-<header class="docs-top"><div>
-<a class="home" href="index.html" aria-label="Varney home"><img src="art/icon.svg" alt="" width="48" height="48"><img class="wordmark in-night" src="art/wordmark-light.svg" alt=""><img class="wordmark in-day" src="art/wordmark-dark.svg" alt=""></a>
-<form class="search" role="search"><label class="away" for="find">Search the docs</label><input id="find" type="search" placeholder="Search the docs" autocomplete="off"><ul class="found" aria-label="Results" hidden></ul></form>
-${FLIP}
-</div></header>
-<details class="menu"><summary>All pages</summary><nav class="pages" aria-label="All pages">
-${links}
-</nav></details>
-<div class="docs">
-<nav class="pages" aria-label="Docs">
-${links}
-</nav>
-<main id="main">
-<article class="text">
-${html.trimEnd()}
-</article>
-${end}
-<p class="source"><a href="${REPO}/blob/main/site/pages/${name}.md">Improve this page</a></p>
-</main>
-<nav class="toc" aria-label="On this page">
-<p>On this page</p>
-${toc.map(({ id, title }) => `<a href="#${id}">${escape(title)}</a>`).join('\n')}
-<img class="in-day" src="art/shades.svg" alt=""><img class="in-night" src="art/idle.svg" alt="">
-</nav>
-</div>`,
+    file, title: `${title} | Varney`, about: plain(all[1]),
+    body: draw('docs', { at: i, pages, repo: REPO, source: `${REPO}/blob/main/site/pages/${name}.md`, blocks: all, toc }),
   }))
 })
-write('search.json', JSON.stringify(search))
+// Read by `parts/search.blood`: a line for each entry, with tabs between its texts.
+write('search.txt', search.map(([title, heading, href, find]) => [title, heading, href, find.toLowerCase()].map(text => text.replace(/\s+/g, ' ').trim()).join('\t')).join('\n') + '\n')
 
 // A host shows this page for any address, however deep, so it needs to know where the site starts.
 write('404.html', page({
-  file: '404.html', title: 'Page not found | Varney', about: 'This page moved or never existed.',
+  file: '404.html', title: 'Page not found | Varney', about: 'This page moved or never existed.', live: false,
   head: `<meta name="robots" content="noindex">\n<script>document.write('<base href="' + (location.hostname.endsWith('.github.io') ? '/' + location.pathname.split('/')[1] + '/' : '/') + '">')</script>\n`,
-  body: `<main class="lost"><div>
-<img src="art/asleep.svg" alt="Varney asleep, hanging upside down from the top of the page" width="248" height="240">
-<div>
-<h1>Nobody's up at this address</h1>
-<p>The page moved or never existed. Check the link, or start again from the docs.</p>
-<p class="hero-links"><a class="button" href="quick-start.html">Open the quick start</a><a class="plain" href="index.html">Go to the home page</a></p>
-</div>
-</div></main>`,
+  body: draw('lost', {}),
 }))
+rmSync(out, { recursive: true, force: true })
+mkdirSync(out, { recursive: true })
+for (const [from, to] of [['art', 'art'], ['site/scene', 'scene'], ['site/fonts', 'fonts'], ['site/style.css', 'style.css'], ['site/site.js', 'site.js'], ['varney/js/varney.js', 'varney.js'], ['dist/live.wasm', 'live.wasm']]) cpSync(join(root, from), join(out, to), { recursive: true })
+for (const [file, text] of files) writeFileSync(join(out, file), text)
 console.log(`built ${PAGES.length + 2} pages into docs/`)

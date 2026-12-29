@@ -13,118 +13,22 @@ document.documentElement.className = t === 'day' || t === 'night' ? t : matchMed
 </script>
 <link rel="icon" href="art/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
-<script src="site.js" defer></script>
+<link rel="preload" href="live.wasm" as="fetch" type="application/wasm" crossorigin>
+<link rel="modulepreload" href="varney.js">
+<script src="site.js" type="module"></script>
 </head>
 <body>
-<a class="away skip" href="#main">Skip to the text</a>
-<header class="docs-top"><div>
-<a class="home" href="index.html" aria-label="Varney home"><img src="art/icon.svg" alt="" width="48" height="48"><img class="wordmark in-night" src="art/wordmark-light.svg" alt=""><img class="wordmark in-day" src="art/wordmark-dark.svg" alt=""></a>
-<form class="search" role="search"><label class="away" for="find">Search the docs</label><input id="find" type="search" placeholder="Search the docs" autocomplete="off"><ul class="found" aria-label="Results" hidden></ul></form>
-<button class="flip" type="button"><span class="away">Switch to </span><span class="in-night">Day</span><span class="in-day">Night</span></button>
-</div></header>
-<details class="menu"><summary>All pages</summary><nav class="pages" aria-label="All pages">
-<a href="quick-start.html">Quick start</a>
-<a href="state.html">State and signals</a>
-<a href="lists.html">Lists</a>
-<a href="long-lists.html">Very long lists</a>
-<a href="effects.html">Effects and messages</a>
-<a href="elements.html" aria-current="page">Elements</a>
-<a href="html-and-tests.html">HTML and tests</a>
-<a href="gaps.html">What is missing</a>
-<a href="https://github.com/michelengelen/varney">GitHub</a>
-</nav></details>
-<div class="docs">
-<nav class="pages" aria-label="Docs">
-<a href="quick-start.html">Quick start</a>
-<a href="state.html">State and signals</a>
-<a href="lists.html">Lists</a>
-<a href="long-lists.html">Very long lists</a>
-<a href="effects.html">Effects and messages</a>
-<a href="elements.html" aria-current="page">Elements</a>
-<a href="html-and-tests.html">HTML and tests</a>
-<a href="gaps.html">What is missing</a>
-<a href="https://github.com/michelengelen/varney">GitHub</a>
-</nav>
-<main id="main">
-<article class="text">
-<h1>Elements</h1>
-<p>Elements are functions on <code>ui</code>. Some hold text, others take a block with what goes inside.</p>
-<div class="code"><pre tabindex="0"><code>ui.section(class: <span class="s">&quot;card&quot;</span>, id: <span class="s">&quot;intro&quot;</span>) { <span class="k">mut</span> ui =&gt;
+<a class="away skip" href="#main">Skip to the text</a><header class="docs-top"><div><a class="home" href="index.html" aria-label="Varney home"><img src="art/icon.svg" alt="" width="48" height="48"><img class="wordmark in-night" src="art/wordmark-light.svg" alt=""><img class="wordmark in-day" src="art/wordmark-dark.svg" alt=""></a><div data-live="search" inert=""><form class="search" role="search"><label class="away" for="find">Search the docs</label><input id="find" type="search" placeholder="Search the docs" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="found" aria-expanded="false" aria-activedescendant="" value=""><ul class="found" id="found" aria-label="Results" role="list" tabindex="-1" hidden></ul></form></div><div data-live="flip" inert=""><button class="flip" type="button"><span class="away">Switch to </span><span class="in-night">Day</span><span class="in-day">Night</span></button></div></div></header><details class="menu"><summary>All pages</summary><nav class="pages" aria-label="All pages"><a href="quick-start.html">Quick start</a><a href="state.html">State and signals</a><a href="lists.html">Lists</a><a href="long-lists.html">Very long lists</a><a href="effects.html">Effects and messages</a><a href="elements.html" aria-current="page">Elements</a><a href="html-and-tests.html">HTML and tests</a><a href="gaps.html">What is missing</a><a href="https://github.com/michelengelen/varney">GitHub</a></nav></details><div class="docs"><nav class="pages" aria-label="Docs"><a href="quick-start.html">Quick start</a><a href="state.html">State and signals</a><a href="lists.html">Lists</a><a href="long-lists.html">Very long lists</a><a href="effects.html">Effects and messages</a><a href="elements.html" aria-current="page">Elements</a><a href="html-and-tests.html">HTML and tests</a><a href="gaps.html">What is missing</a><a href="https://github.com/michelengelen/varney">GitHub</a></nav><main id="main"><article class="text"><h1>Elements</h1><p>Elements are functions on <code>ui</code>. Some hold text, others take a block with what goes inside.</p><div class="code"><pre tabindex="0"><code>ui.section(class: <span class="s">&quot;card&quot;</span>, id: <span class="s">&quot;intro&quot;</span>) { <span class="k">mut</span> ui =&gt;
     ui.h2(<span class="s">&quot;Hello&quot;</span>)
     ui.p(<span class="s">&quot;This is a paragraph.&quot;</span>)
     ui.a(<span class="s">&quot;Read more&quot;</span>, href: <span class="s">&quot;/more&quot;</span>) { _ =&gt; }
-}</code></pre><button class="copy" type="button">Copy</button></div>
-<div class="wide" tabindex="0"><table>
-<thead>
-<tr>
-<th scope="col">Function</th>
-<th scope="col">What it makes</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><code>h1</code>, <code>h2</code>, <code>p</code>, <code>span</code></td>
-<td>Elements that hold text</td>
-</tr>
-<tr>
-<td><code>div</code>, <code>section</code>, <code>ul</code>, <code>li</code>, <code>tr</code>, <code>td</code></td>
-<td>Elements that hold others</td>
-</tr>
-<tr>
-<td><code>a</code>, <code>button</code></td>
-<td>A link or a button, with its click handler</td>
-</tr>
-<tr>
-<td><code>input</code>, <code>checkbox</code></td>
-<td>A field, with a handler for what was entered</td>
-</tr>
-<tr>
-<td><code>text</code></td>
-<td>Text without an element around it</td>
-</tr>
-<tr>
-<td><code>leaf(tag, text)</code></td>
-<td>Any other element that holds text</td>
-</tr>
-<tr>
-<td><code>el(tag) { mut ui =&gt; .. }</code></td>
-<td>Any other element that holds others</td>
-</tr>
-</tbody></table></div>
-<div class="code"><pre tabindex="0"><code>ui.el(<span class="s">&quot;article&quot;</span>) { <span class="k">mut</span> ui =&gt;
+}</code></pre><div data-live="copy" inert=""><button type="button" class="copy">Copy</button></div></div><div class="wide" tabindex="0"><table><thead><tr><th scope="col">Function</th><th scope="col">What it makes</th></tr></thead><tbody><tr><td><code>h1</code>, <code>h2</code>, <code>p</code>, <code>span</code></td><td>Elements that hold text</td></tr><tr><td><code>div</code>, <code>section</code>, <code>ul</code>, <code>li</code>, <code>tr</code>, <code>td</code></td><td>Elements that hold others</td></tr><tr><td><code>a</code>, <code>button</code></td><td>A link or a button, with its click handler</td></tr><tr><td><code>input</code>, <code>checkbox</code></td><td>A field, with a handler for what was entered</td></tr><tr><td><code>text</code></td><td>Text without an element around it</td></tr><tr><td><code>leaf(tag, text)</code></td><td>Any other element that holds text</td></tr><tr><td><code>el(tag) { mut ui =&gt; .. }</code></td><td>Any other element that holds others</td></tr></tbody></table></div><div class="code"><pre tabindex="0"><code>ui.el(<span class="s">&quot;article&quot;</span>) { <span class="k">mut</span> ui =&gt;
     ui.leaf(<span class="s">&quot;h3&quot;</span>, <span class="s">&quot;Any tag works&quot;</span>)
     ui.text(<span class="s">&quot;Text on its own.&quot;</span>)
-}</code></pre><button class="copy" type="button">Copy</button></div>
-<h2 id="attributes">Attributes</h2>
-<p>Attributes are typed, so a typo is an error when you build. Every element takes <code>key</code>, <code>class</code>, <code>id</code> and <code>style</code>. Some take more:</p>
-<div class="wide" tabindex="0"><table>
-<thead>
-<tr>
-<th scope="col">Element</th>
-<th scope="col">Also takes</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><code>a</code></td>
-<td><code>href</code>, <code>title</code>, <code>label</code></td>
-</tr>
-<tr>
-<td><code>button</code></td>
-<td><code>title</code>, <code>label</code>, <code>kind</code>, <code>disabled</code></td>
-</tr>
-<tr>
-<td><code>input</code>, <code>checkbox</code></td>
-<td><code>label</code>, <code>placeholder</code>, <code>kind</code>, <code>value</code>, <code>checked</code>, <code>disabled</code></td>
-</tr>
-</tbody></table></div>
-<p>Two names differ from HTML: <code>label</code> is <code>aria-label</code>, and <code>kind</code> is <code>type</code>.</p>
-<p>Set anything else with <code>attr</code>, before the element&#39;s children:</p>
-<div class="code"><pre tabindex="0"><code>ui.el(<span class="s">&quot;nav&quot;</span>) { <span class="k">mut</span> ui =&gt;
+}</code></pre><div data-live="copy" inert=""><button type="button" class="copy">Copy</button></div></div><h2 id="attributes">Attributes</h2><p>Attributes are typed, so a typo is an error when you build. Every element takes <code>key</code>, <code>class</code>, <code>id</code> and <code>style</code>. Some take more:</p><div class="wide" tabindex="0"><table><thead><tr><th scope="col">Element</th><th scope="col">Also takes</th></tr></thead><tbody><tr><td><code>a</code></td><td><code>href</code>, <code>title</code>, <code>label</code></td></tr><tr><td><code>button</code></td><td><code>title</code>, <code>label</code>, <code>kind</code>, <code>disabled</code></td></tr><tr><td><code>input</code>, <code>checkbox</code></td><td><code>label</code>, <code>placeholder</code>, <code>kind</code>, <code>value</code>, <code>checked</code>, <code>disabled</code></td></tr></tbody></table></div><p>Two names differ from HTML: <code>label</code> is <code>aria-label</code>, and <code>kind</code> is <code>type</code>.</p><p>Set anything else with <code>attr</code>, before the element's children:</p><div class="code"><pre tabindex="0"><code>ui.el(<span class="s">&quot;nav&quot;</span>) { <span class="k">mut</span> ui =&gt;
     ui.attr(<span class="s">&quot;aria-label&quot;</span>, <span class="s">&quot;Main&quot;</span>)
     ui.a(<span class="s">&quot;Home&quot;</span>, href: <span class="s">&quot;/&quot;</span>) { _ =&gt; }
-}</code></pre><button class="copy" type="button">Copy</button></div>
-<h2 id="events">Events</h2>
-<p>Buttons, links and fields take their handler as the block. For everything else there is <code>on_click</code>, <code>on_input</code>, <code>on_submit</code>, and <code>on</code> for any event by name:</p>
-<div class="code"><pre tabindex="0"><code><span class="k">let</span> last = ui.use_state(<span class="s">&quot;nothing&quot;</span>)
+}</code></pre><div data-live="copy" inert=""><button type="button" class="copy">Copy</button></div></div><h2 id="events">Events</h2><p>Buttons, links and fields take their handler as the block. For everything else there is <code>on_click</code>, <code>on_input</code>, <code>on_submit</code>, and <code>on</code> for any event by name:</p><div class="code"><pre tabindex="0"><code><span class="k">let</span> last = ui.use_state(<span class="s">&quot;nothing&quot;</span>)
 
 ui.div() { <span class="k">mut</span> ui =&gt;
     ui.attr(<span class="s">&quot;tabindex&quot;</span>, <span class="s">&quot;0&quot;</span>)
@@ -133,12 +37,7 @@ ui.div() { <span class="k">mut</span> ui =&gt;
         last.set(<span class="k">mut</span> ui, e.key.clone())
     }
     ui.p(<span class="s">&quot;You pressed ${last.value}&quot;</span>)
-}</code></pre><button class="copy" type="button">Copy</button></div>
-<p>An event has <code>value</code>, <code>key</code>, <code>checked</code>, <code>shift</code>, <code>ctrl</code>, <code>alt</code>, <code>meta</code> and <code>top</code>, which is how far the element is scrolled. Use <code>ui.prevent_default()</code> and <code>ui.stop_propagation()</code> as you would in JavaScript.</p>
-<div class="note"><img src="art/scorched.svg" alt="" width="84" height="93"><p><strong>Handlers come before children.</strong> The same goes for <code>attr</code>. Once an element has a child, neither can be added.</p></div>
-<h2 id="forms">Forms</h2>
-<p>Fields always show the value you give them, as controlled inputs do in React. <code>on_submit</code> keeps the browser from loading a new page.</p>
-<div class="code"><pre tabindex="0"><code><span class="k">let</span> draft = ui.use_state(<span class="s">&quot;&quot;</span>)
+}</code></pre><div data-live="copy" inert=""><button type="button" class="copy">Copy</button></div></div><p>An event has <code>value</code>, <code>key</code>, <code>checked</code>, <code>shift</code>, <code>ctrl</code>, <code>alt</code>, <code>meta</code> and <code>top</code>, which is how far the element is scrolled. Use <code>ui.prevent_default()</code> and <code>ui.stop_propagation()</code> as you would in JavaScript.</p><div class="note"><img src="art/scorched.svg" alt="" width="84" height="93"><p><strong>Handlers come before children.</strong> The same goes for <code>attr</code>. Once an element has a child, neither can be added.</p></div><h2 id="forms">Forms</h2><p>Fields always show the value you give them, as controlled inputs do in React. <code>on_submit</code> keeps the browser from loading a new page.</p><div class="code"><pre tabindex="0"><code><span class="k">let</span> draft = ui.use_state(<span class="s">&quot;&quot;</span>)
 <span class="k">let</span> empty = draft.value.trim().len() == 0
 
 ui.el(<span class="s">&quot;form&quot;</span>) { <span class="k">mut</span> ui =&gt;
@@ -152,18 +51,6 @@ ui.el(<span class="s">&quot;form&quot;</span>) { <span class="k">mut</span> ui =
         draft.set(<span class="k">mut</span> ui, text.clone())
     }
     ui.button(<span class="s">&quot;Save&quot;</span>, kind: <span class="s">&quot;submit&quot;</span>, disabled: empty) { _ =&gt; }
-}</code></pre><button class="copy" type="button">Copy</button></div>
-</article>
-<nav class="around" aria-label="Next pages"><a href="effects.html">Back: Effects and messages</a><a href="html-and-tests.html">Next: HTML and tests</a></nav>
-<p class="source"><a href="https://github.com/michelengelen/varney/blob/main/site/pages/elements.md">Improve this page</a></p>
-</main>
-<nav class="toc" aria-label="On this page">
-<p>On this page</p>
-<a href="#attributes">Attributes</a>
-<a href="#events">Events</a>
-<a href="#forms">Forms</a>
-<img class="in-day" src="art/shades.svg" alt=""><img class="in-night" src="art/idle.svg" alt="">
-</nav>
-</div>
+}</code></pre><div data-live="copy" inert=""><button type="button" class="copy">Copy</button></div></div></article><nav class="around" aria-label="Next pages"><a href="effects.html">Back: Effects and messages</a><a href="html-and-tests.html">Next: HTML and tests</a></nav><p class="source"><a href="https://github.com/michelengelen/varney/blob/main/site/pages/elements.md">Improve this page</a></p></main><nav class="toc" aria-label="On this page"><p>On this page</p><a href="#attributes">Attributes</a><a href="#events">Events</a><a href="#forms">Forms</a><img class="in-day" src="art/shades.svg" alt=""><img class="in-night" src="art/idle.svg" alt=""></nav></div>
 </body>
 </html>

@@ -1,0 +1,63 @@
+namespace parts
+
+@derive(bind.Pack) pub struct Counter { name: str }
+
+impl varney.Component for Counter {
+    fn name() -> str { "Counter" }
+    fn draw(c: Counter, mut ui: varney.Ui) {
+        let count = ui.use_state(0i64)
+
+        ui.div(class: "counter") { mut ui =>
+            ui.p("${c.name} is at ${count.value}")
+            ui.button("Add one") { mut ui =>
+                count.set(mut ui, count.value + 1)
+            }
+        }
+    }
+}
+
+/// The live counters on the home page. The page shows the source of `Counter` next to them.
+@derive(bind.Pack) pub struct Counters {}
+
+impl varney.Component for Counters {
+    fn name() -> str { "Counters" }
+    fn draw(_c: Counters, mut ui: varney.Ui) {
+        ui.put(Counter { name: "A" })
+        ui.put(Counter { name: "B" })
+    }
+}
+
+/// Says what a click on a counter took. The page sends both numbers, as `1 2`.
+@derive(bind.Pack) pub struct Ran {}
+
+impl varney.Component for Ran {
+    fn name() -> str { "Ran" }
+    fn draw(_c: Ran, mut ui: varney.Ui) {
+        let said = ui.use_state("Click one of them. The other isn't drawn again.")
+        ui.on_message("ran") { mut ui, text =>
+            let numbers = [std.num.parse_u64(n) ?? 0 for n in text.split(" ")]
+            assert numbers.len() == 2
+            said.set(mut ui, "Your click ran ${many(numbers[0], "component")} and took ${many(numbers[1], "change")} to the page.")
+        }
+
+        ui.el("p", id: "ran") { mut ui =>
+            ui.attr("role", "status")
+            ui.text(said.value)
+        }
+    }
+}
+
+fn many(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
+
+test "a click runs one counter" {
+    let r = varney.Root.new(Counters {})
+    let before = r.draws()
+    assert r.click("Add one") && r.html().contains("A is at 1") && r.html().contains("B is at 0")
+    assert r.draws() == before + 1
+}
+
+test "numbers and words agree" {
+    let r = varney.Root.new(Ran {})
+    r.message("ran", "1 2")
+    assert r.html().contains("ran 1 component and took 2 changes to the page.")
+}

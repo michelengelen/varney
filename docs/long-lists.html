@@ -13,43 +13,12 @@ document.documentElement.className = t === 'day' || t === 'night' ? t : matchMed
 </script>
 <link rel="icon" href="art/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
-<script src="site.js" defer></script>
+<link rel="preload" href="live.wasm" as="fetch" type="application/wasm" crossorigin>
+<link rel="modulepreload" href="varney.js">
+<script src="site.js" type="module"></script>
 </head>
 <body>
-<a class="away skip" href="#main">Skip to the text</a>
-<header class="docs-top"><div>
-<a class="home" href="index.html" aria-label="Varney home"><img src="art/icon.svg" alt="" width="48" height="48"><img class="wordmark in-night" src="art/wordmark-light.svg" alt=""><img class="wordmark in-day" src="art/wordmark-dark.svg" alt=""></a>
-<form class="search" role="search"><label class="away" for="find">Search the docs</label><input id="find" type="search" placeholder="Search the docs" autocomplete="off"><ul class="found" aria-label="Results" hidden></ul></form>
-<button class="flip" type="button"><span class="away">Switch to </span><span class="in-night">Day</span><span class="in-day">Night</span></button>
-</div></header>
-<details class="menu"><summary>All pages</summary><nav class="pages" aria-label="All pages">
-<a href="quick-start.html">Quick start</a>
-<a href="state.html">State and signals</a>
-<a href="lists.html">Lists</a>
-<a href="long-lists.html" aria-current="page">Very long lists</a>
-<a href="effects.html">Effects and messages</a>
-<a href="elements.html">Elements</a>
-<a href="html-and-tests.html">HTML and tests</a>
-<a href="gaps.html">What is missing</a>
-<a href="https://github.com/michelengelen/varney">GitHub</a>
-</nav></details>
-<div class="docs">
-<nav class="pages" aria-label="Docs">
-<a href="quick-start.html">Quick start</a>
-<a href="state.html">State and signals</a>
-<a href="lists.html">Lists</a>
-<a href="long-lists.html" aria-current="page">Very long lists</a>
-<a href="effects.html">Effects and messages</a>
-<a href="elements.html">Elements</a>
-<a href="html-and-tests.html">HTML and tests</a>
-<a href="gaps.html">What is missing</a>
-<a href="https://github.com/michelengelen/varney">GitHub</a>
-</nav>
-<main id="main">
-<article class="text">
-<h1>Very long lists</h1>
-<p>A hundred thousand rows don&#39;t have to be on the page at once. A window keeps only the ones you can see, plus a few above and below.</p>
-<div class="code"><pre tabindex="0"><code><span class="t">@derive</span>(bind.Pack) <span class="k">struct</span> Log { line: <span class="t">str</span> }
+<a class="away skip" href="#main">Skip to the text</a><header class="docs-top"><div><a class="home" href="index.html" aria-label="Varney home"><img src="art/icon.svg" alt="" width="48" height="48"><img class="wordmark in-night" src="art/wordmark-light.svg" alt=""><img class="wordmark in-day" src="art/wordmark-dark.svg" alt=""></a><div data-live="search" inert=""><form class="search" role="search"><label class="away" for="find">Search the docs</label><input id="find" type="search" placeholder="Search the docs" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="found" aria-expanded="false" aria-activedescendant="" value=""><ul class="found" id="found" aria-label="Results" role="list" tabindex="-1" hidden></ul></form></div><div data-live="flip" inert=""><button class="flip" type="button"><span class="away">Switch to </span><span class="in-night">Day</span><span class="in-day">Night</span></button></div></div></header><details class="menu"><summary>All pages</summary><nav class="pages" aria-label="All pages"><a href="quick-start.html">Quick start</a><a href="state.html">State and signals</a><a href="lists.html">Lists</a><a href="long-lists.html" aria-current="page">Very long lists</a><a href="effects.html">Effects and messages</a><a href="elements.html">Elements</a><a href="html-and-tests.html">HTML and tests</a><a href="gaps.html">What is missing</a><a href="https://github.com/michelengelen/varney">GitHub</a></nav></details><div class="docs"><nav class="pages" aria-label="Docs"><a href="quick-start.html">Quick start</a><a href="state.html">State and signals</a><a href="lists.html">Lists</a><a href="long-lists.html" aria-current="page">Very long lists</a><a href="effects.html">Effects and messages</a><a href="elements.html">Elements</a><a href="html-and-tests.html">HTML and tests</a><a href="gaps.html">What is missing</a><a href="https://github.com/michelengelen/varney">GitHub</a></nav><main id="main"><article class="text"><h1>Very long lists</h1><p>A hundred thousand rows don't have to be on the page at once. A window keeps only the ones you can see, plus a few above and below.</p><div class="code"><pre tabindex="0"><code><span class="t">@derive</span>(bind.Pack) <span class="k">struct</span> Log { line: <span class="t">str</span> }
 
 <span class="t">@derive</span>(bind.Pack) <span class="k">struct</span> Logs {}
 
@@ -71,38 +40,15 @@ document.documentElement.className = t === 'day' || t === 'night' ? t : matchMed
         <span class="k">let</span> log = c.log.get(<span class="k">mut</span> ui)
         ui.div(class: <span class="s">&quot;log&quot;</span>) { <span class="k">mut</span> ui =&gt; ui.text(log.line) }
     }
-}</code></pre><button class="copy" type="button">Copy</button></div>
-<p><code>use_window</code> is a hook, so it goes at the top with the others. <code>row</code> is the height of one row and <code>height</code> the height of the scrolling box, both in CSS pixels. The box is 480 pixels high here and shows 15 rows at a time.</p>
-<h2 id="make-the-heights-match">Make the heights match</h2>
-<p>Every row needs the same height, and your CSS has to agree with <code>row</code>:</p>
-<div class="code"><pre tabindex="0"><code>.log {
+}</code></pre><div data-live="copy" inert=""><button type="button" class="copy">Copy</button></div></div><p><code>use_window</code> is a hook, so it goes at the top with the others. <code>row</code> is the height of one row and <code>height</code> the height of the scrolling box, both in CSS pixels. The box is 480 pixels high here and shows 15 rows at a time.</p><h2 id="make-the-heights-match">Make the heights match</h2><p>Every row needs the same height, and your CSS has to agree with <code>row</code>:</p><div class="code"><pre tabindex="0"><code>.log {
   height: 32px;
   overflow: hidden;
   white-space: nowrap;
-}</code></pre><button class="copy" type="button">Copy</button></div>
-<div class="note"><img src="art/scorched.svg" alt="" width="84" height="93"><p><strong>Keep what matters in the list.</strong> A row leaves the page when it scrolls out of sight, and state it keeps itself goes with it. What should last belongs in the item.</p></div>
-<h2 id="scroll-faster">Scroll faster</h2>
-<p>Varney keeps 8 spare rows above and below. With more of them, fast scrolling draws less often, but there is more on the page:</p>
-<div class="code"><pre tabindex="0"><code><span class="k">let</span> win = ui.use_window(logs, row: 32, height: 480, spare: 20)</code></pre><button class="copy" type="button">Copy</button></div>
-<h2 id="show-a-part-yourself">Show a part yourself</h2>
-<p><code>each_in</code> shows some of a list, from a place on. When the part moves, rows that are in both the old and the new one stay as they are. That makes it a good fit for pages of results:</p>
-<div class="code"><pre tabindex="0"><code><span class="k">let</span> page = ui.use_state(0<span class="t">u32</span>)
+}</code></pre><div data-live="copy" inert=""><button type="button" class="copy">Copy</button></div></div><div class="note"><img src="art/scorched.svg" alt="" width="84" height="93"><p><strong>Keep what matters in the list.</strong> A row leaves the page when it scrolls out of sight, and state it keeps itself goes with it. What should last belongs in the item.</p></div><h2 id="scroll-faster">Scroll faster</h2><p>Varney keeps 8 spare rows above and below. With more of them, fast scrolling draws less often, but there is more on the page:</p><div class="code"><pre tabindex="0"><code><span class="k">let</span> win = ui.use_window(logs, row: 32, height: 480, spare: 20)</code></pre><div data-live="copy" inert=""><button type="button" class="copy">Copy</button></div></div><h2 id="show-a-part-yourself">Show a part yourself</h2><p><code>each_in</code> shows some of a list, from a place on. When the part moves, rows that are in both the old and the new one stay as they are. That makes it a good fit for pages of results:</p><div class="code"><pre tabindex="0"><code><span class="k">let</span> page = ui.use_state(0<span class="t">u32</span>)
 
 ui.div() { <span class="k">mut</span> ui =&gt;
     ui.each_in(logs, page.value * 20, 20) { log =&gt; LogRow { log } }
 }
-ui.button(<span class="s">&quot;Next&quot;</span>) { <span class="k">mut</span> ui =&gt; page.set(<span class="k">mut</span> ui, page.value + 1) }</code></pre><button class="copy" type="button">Copy</button></div>
-</article>
-<nav class="around" aria-label="Next pages"><a href="lists.html">Back: Lists</a><a href="effects.html">Next: Effects and messages</a></nav>
-<p class="source"><a href="https://github.com/michelengelen/varney/blob/main/site/pages/long-lists.md">Improve this page</a></p>
-</main>
-<nav class="toc" aria-label="On this page">
-<p>On this page</p>
-<a href="#make-the-heights-match">Make the heights match</a>
-<a href="#scroll-faster">Scroll faster</a>
-<a href="#show-a-part-yourself">Show a part yourself</a>
-<img class="in-day" src="art/shades.svg" alt=""><img class="in-night" src="art/idle.svg" alt="">
-</nav>
-</div>
+ui.button(<span class="s">&quot;Next&quot;</span>) { <span class="k">mut</span> ui =&gt; page.set(<span class="k">mut</span> ui, page.value + 1) }</code></pre><div data-live="copy" inert=""><button type="button" class="copy">Copy</button></div></div></article><nav class="around" aria-label="Next pages"><a href="lists.html">Back: Lists</a><a href="effects.html">Next: Effects and messages</a></nav><p class="source"><a href="https://github.com/michelengelen/varney/blob/main/site/pages/long-lists.md">Improve this page</a></p></main><nav class="toc" aria-label="On this page"><p>On this page</p><a href="#make-the-heights-match">Make the heights match</a><a href="#scroll-faster">Scroll faster</a><a href="#show-a-part-yourself">Show a part yourself</a><img class="in-day" src="art/shades.svg" alt=""><img class="in-night" src="art/idle.svg" alt=""></nav></div>
 </body>
 </html>

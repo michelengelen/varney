@@ -20,7 +20,9 @@ fn page(name: str) -> str {
 
 Text and attributes are escaped, so a name like `<b>` stays a name.
 
-> [!rule] **There is no hydration.** When Varney mounts, it replaces what is in the container. Server HTML is good for a first look and for search engines, but the app starts over in the browser.
+This website is made that way. Varney draws each page once, while the site is built, and your browser gets plain HTML.
+
+> [!rule] **There is no hydration.** When Varney mounts, it replaces what is in the container. Server HTML is good for a first look and for search engines, but the app starts over in the browser. That is why only the search, the buttons and the counters are mounted here, and not whole pages.
 
 ## Test a component
 

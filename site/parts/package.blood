@@ -1,0 +1,3 @@
+/// The parts of the website that do something. `live` runs them in the browser, `html` draws them
+/// into the pages.
+Package { name: "parts", caps: [], deps: [Dep { name: "varney", caps: [] }] }

@@ -13,45 +13,12 @@ document.documentElement.className = t === 'day' || t === 'night' ? t : matchMed
 </script>
 <link rel="icon" href="art/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
-<script src="site.js" defer></script>
+<link rel="preload" href="live.wasm" as="fetch" type="application/wasm" crossorigin>
+<link rel="modulepreload" href="varney.js">
+<script src="site.js" type="module"></script>
 </head>
 <body>
-<a class="away skip" href="#main">Skip to the text</a>
-<header class="docs-top"><div>
-<a class="home" href="index.html" aria-label="Varney home"><img src="art/icon.svg" alt="" width="48" height="48"><img class="wordmark in-night" src="art/wordmark-light.svg" alt=""><img class="wordmark in-day" src="art/wordmark-dark.svg" alt=""></a>
-<form class="search" role="search"><label class="away" for="find">Search the docs</label><input id="find" type="search" placeholder="Search the docs" autocomplete="off"><ul class="found" aria-label="Results" hidden></ul></form>
-<button class="flip" type="button"><span class="away">Switch to </span><span class="in-night">Day</span><span class="in-day">Night</span></button>
-</div></header>
-<details class="menu"><summary>All pages</summary><nav class="pages" aria-label="All pages">
-<a href="quick-start.html">Quick start</a>
-<a href="state.html">State and signals</a>
-<a href="lists.html" aria-current="page">Lists</a>
-<a href="long-lists.html">Very long lists</a>
-<a href="effects.html">Effects and messages</a>
-<a href="elements.html">Elements</a>
-<a href="html-and-tests.html">HTML and tests</a>
-<a href="gaps.html">What is missing</a>
-<a href="https://github.com/michelengelen/varney">GitHub</a>
-</nav></details>
-<div class="docs">
-<nav class="pages" aria-label="Docs">
-<a href="quick-start.html">Quick start</a>
-<a href="state.html">State and signals</a>
-<a href="lists.html" aria-current="page">Lists</a>
-<a href="long-lists.html">Very long lists</a>
-<a href="effects.html">Effects and messages</a>
-<a href="elements.html">Elements</a>
-<a href="html-and-tests.html">HTML and tests</a>
-<a href="gaps.html">What is missing</a>
-<a href="https://github.com/michelengelen/varney">GitHub</a>
-</nav>
-<main id="main">
-<article class="text">
-<h1>Lists</h1>
-<p>A Varney list knows what happens to it. Change one item and one component runs. Swap two and two move, however long the list is.</p>
-<h2 id="show-a-list">Show a list</h2>
-<p>Make the list with <code>use_list</code>, and show it with <code>each</code>. Every item goes to a component of its own:</p>
-<div class="code"><pre tabindex="0"><code><span class="t">@derive</span>(bind.Pack) <span class="k">struct</span> Todo { name: <span class="t">str</span>, done: <span class="t">bool</span> = false }
+<a class="away skip" href="#main">Skip to the text</a><header class="docs-top"><div><a class="home" href="index.html" aria-label="Varney home"><img src="art/icon.svg" alt="" width="48" height="48"><img class="wordmark in-night" src="art/wordmark-light.svg" alt=""><img class="wordmark in-day" src="art/wordmark-dark.svg" alt=""></a><div data-live="search" inert=""><form class="search" role="search"><label class="away" for="find">Search the docs</label><input id="find" type="search" placeholder="Search the docs" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="found" aria-expanded="false" aria-activedescendant="" value=""><ul class="found" id="found" aria-label="Results" role="list" tabindex="-1" hidden></ul></form></div><div data-live="flip" inert=""><button class="flip" type="button"><span class="away">Switch to </span><span class="in-night">Day</span><span class="in-day">Night</span></button></div></div></header><details class="menu"><summary>All pages</summary><nav class="pages" aria-label="All pages"><a href="quick-start.html">Quick start</a><a href="state.html">State and signals</a><a href="lists.html" aria-current="page">Lists</a><a href="long-lists.html">Very long lists</a><a href="effects.html">Effects and messages</a><a href="elements.html">Elements</a><a href="html-and-tests.html">HTML and tests</a><a href="gaps.html">What is missing</a><a href="https://github.com/michelengelen/varney">GitHub</a></nav></details><div class="docs"><nav class="pages" aria-label="Docs"><a href="quick-start.html">Quick start</a><a href="state.html">State and signals</a><a href="lists.html" aria-current="page">Lists</a><a href="long-lists.html">Very long lists</a><a href="effects.html">Effects and messages</a><a href="elements.html">Elements</a><a href="html-and-tests.html">HTML and tests</a><a href="gaps.html">What is missing</a><a href="https://github.com/michelengelen/varney">GitHub</a></nav><main id="main"><article class="text"><h1>Lists</h1><p>A Varney list knows what happens to it. Change one item and one component runs. Swap two and two move, however long the list is.</p><h2 id="show-a-list">Show a list</h2><p>Make the list with <code>use_list</code>, and show it with <code>each</code>. Every item goes to a component of its own:</p><div class="code"><pre tabindex="0"><code><span class="t">@derive</span>(bind.Pack) <span class="k">struct</span> Todo { name: <span class="t">str</span>, done: <span class="t">bool</span> = false }
 
 <span class="t">@derive</span>(bind.Pack) <span class="k">struct</span> Todos {}
 
@@ -84,58 +51,7 @@ document.documentElement.className = t === 'day' || t === 'night' ? t : matchMed
             ui.button(<span class="s">&quot;Remove&quot;</span>) { <span class="k">mut</span> ui =&gt; c.todo.remove(<span class="k">mut</span> ui) }
         }
     }
-}</code></pre><button class="copy" type="button">Copy</button></div>
-<p>You don&#39;t need keys. An item stays the same item wherever it moves, and state inside its row moves with it.</p>
-<h2 id="change-a-list">Change a list</h2>
-<p>These all work in handlers and effects:</p>
-<div class="wide" tabindex="0"><table>
-<thead>
-<tr>
-<th scope="col">On the list</th>
-<th scope="col">What it does</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><code>push</code>, <code>append</code></td>
-<td>Adds one item or several at the end</td>
-</tr>
-<tr>
-<td><code>insert(mut ui, place, x)</code></td>
-<td>Adds an item before the one at <code>place</code></td>
-</tr>
-<tr>
-<td><code>update(mut ui, place) { mut x =&gt; .. }</code></td>
-<td>Changes the item at <code>place</code></td>
-</tr>
-<tr>
-<td><code>remove(mut ui, place)</code></td>
-<td>Removes the item at <code>place</code></td>
-</tr>
-<tr>
-<td><code>swap(mut ui, a, b)</code></td>
-<td>Swaps two items</td>
-</tr>
-<tr>
-<td><code>retain(mut ui) { x =&gt; .. }</code></td>
-<td>Keeps the items you say yes to</td>
-</tr>
-<tr>
-<td><code>sort_by(mut ui) { a, b =&gt; .. }</code></td>
-<td>Sorts</td>
-</tr>
-<tr>
-<td><code>reverse(mut ui)</code>, <code>clear(mut ui)</code></td>
-<td>Turns the list around, or empties it</td>
-</tr>
-<tr>
-<td><code>set(mut ui, items)</code></td>
-<td>Replaces everything</td>
-</tr>
-</tbody></table></div>
-<p>An item can also change itself, as in <code>TodoRow</code> above: <code>item.update</code> and <code>item.remove</code>.</p>
-<h2 id="read-a-whole-list">Read a whole list</h2>
-<p><code>len</code> runs a component again when the number of items changes. <code>get</code> returns every item and runs it after any change, so use it for totals and not for showing rows:</p>
-<div class="code"><pre tabindex="0"><code><span class="t">@derive</span>(bind.Pack) <span class="k">struct</span> Left { todos: varney.List&lt;Todo&gt; }
+}</code></pre><div data-live="copy" inert=""><button type="button" class="copy">Copy</button></div></div><p>You don't need keys. An item stays the same item wherever it moves, and state inside its row moves with it.</p><h2 id="change-a-list">Change a list</h2><p>These all work in handlers and effects:</p><div class="wide" tabindex="0"><table><thead><tr><th scope="col">On the list</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><code>push</code>, <code>append</code></td><td>Adds one item or several at the end</td></tr><tr><td><code>insert(mut ui, place, x)</code></td><td>Adds an item before the one at <code>place</code></td></tr><tr><td><code>update(mut ui, place) { mut x =&gt; .. }</code></td><td>Changes the item at <code>place</code></td></tr><tr><td><code>remove(mut ui, place)</code></td><td>Removes the item at <code>place</code></td></tr><tr><td><code>swap(mut ui, a, b)</code></td><td>Swaps two items</td></tr><tr><td><code>retain(mut ui) { x =&gt; .. }</code></td><td>Keeps the items you say yes to</td></tr><tr><td><code>sort_by(mut ui) { a, b =&gt; .. }</code></td><td>Sorts</td></tr><tr><td><code>reverse(mut ui)</code>, <code>clear(mut ui)</code></td><td>Turns the list around, or empties it</td></tr><tr><td><code>set(mut ui, items)</code></td><td>Replaces everything</td></tr></tbody></table></div><p>An item can also change itself, as in <code>TodoRow</code> above: <code>item.update</code> and <code>item.remove</code>.</p><h2 id="read-a-whole-list">Read a whole list</h2><p><code>len</code> runs a component again when the number of items changes. <code>get</code> returns every item and runs it after any change, so use it for totals and not for showing rows:</p><div class="code"><pre tabindex="0"><code><span class="t">@derive</span>(bind.Pack) <span class="k">struct</span> Left { todos: varney.List&lt;Todo&gt; }
 
 <span class="k">impl</span> varney.Component <span class="k">for</span> Left {
     <span class="k">fn</span> name() -&gt; <span class="t">str</span> { <span class="s">&quot;Left&quot;</span> }
@@ -145,26 +61,8 @@ document.documentElement.className = t === 'day' || t === 'night' ? t : matchMed
 
         ui.p(<span class="s">&quot;$left of ${all.len()} left&quot;</span>)
     }
-}</code></pre><button class="copy" type="button">Copy</button></div>
-<div class="note"><img src="art/bat.svg" alt="" width="96" height="54"><p><strong>Give totals their own component.</strong> <code>Left</code> runs after every change, but the list and its rows don&#39;t have to.</p></div>
-<h2 id="loops">Loops</h2>
-<p>For a few things that aren&#39;t a list of their own, a loop is fine. Give each component a <code>key</code>, so that it keeps its state when the order changes:</p>
-<div class="code"><pre tabindex="0"><code><span class="k">for</span> name <span class="k">in</span> names {
+}</code></pre><div data-live="copy" inert=""><button type="button" class="copy">Copy</button></div></div><div class="note"><img src="art/bat.svg" alt="" width="96" height="54"><p><strong>Give totals their own component.</strong> <code>Left</code> runs after every change, but the list and its rows don't have to.</p></div><h2 id="loops">Loops</h2><p>For a few things that aren't a list of their own, a loop is fine. Give each component a <code>key</code>, so that it keeps its state when the order changes:</p><div class="code"><pre tabindex="0"><code><span class="k">for</span> name <span class="k">in</span> names {
     ui.put(Hello { name: name.clone() }, key: varney.key_of(name))
-}</code></pre><button class="copy" type="button">Copy</button></div>
-<p><code>key_of</code> turns text into a key. Numbers can be used as they are.</p>
-</article>
-<nav class="around" aria-label="Next pages"><a href="state.html">Back: State and signals</a><a href="long-lists.html">Next: Very long lists</a></nav>
-<p class="source"><a href="https://github.com/michelengelen/varney/blob/main/site/pages/lists.md">Improve this page</a></p>
-</main>
-<nav class="toc" aria-label="On this page">
-<p>On this page</p>
-<a href="#show-a-list">Show a list</a>
-<a href="#change-a-list">Change a list</a>
-<a href="#read-a-whole-list">Read a whole list</a>
-<a href="#loops">Loops</a>
-<img class="in-day" src="art/shades.svg" alt=""><img class="in-night" src="art/idle.svg" alt="">
-</nav>
-</div>
+}</code></pre><div data-live="copy" inert=""><button type="button" class="copy">Copy</button></div></div><p><code>key_of</code> turns text into a key. Numbers can be used as they are.</p></article><nav class="around" aria-label="Next pages"><a href="state.html">Back: State and signals</a><a href="long-lists.html">Next: Very long lists</a></nav><p class="source"><a href="https://github.com/michelengelen/varney/blob/main/site/pages/lists.md">Improve this page</a></p></main><nav class="toc" aria-label="On this page"><p>On this page</p><a href="#show-a-list">Show a list</a><a href="#change-a-list">Change a list</a><a href="#read-a-whole-list">Read a whole list</a><a href="#loops">Loops</a><img class="in-day" src="art/shades.svg" alt=""><img class="in-night" src="art/idle.svg" alt=""></nav></div>
 </body>
 </html>

@@ -7,7 +7,7 @@ Varney is an experiment, written for Blood 0.0.23, which is an early pre-alpha i
 - There is no context, and there are no refs, portals, error boundaries or Suspense.
 - There is no hydration. Mounting replaces what is in the container.
 - Effects clean up only when the component leaves, not between runs.
-- There is no `fetch` and there are no timers. Both go through [messages](effects.html#talk-to-your-page).
+- There is no `fetch` and there are no timers. Both go through [messages](effects.md#talk-to-your-page).
 
 ## In the browser
 
@@ -26,7 +26,7 @@ for (const box of document.querySelectorAll('.app')) {
 
 ## Size
 
-The table app from the benchmark is a 73 KB download, just under React's 77 KB. Ripple needs 11 KB for the same app. Most of that is Varney and Blood themselves: the two counters on the home page already take about 60 KB.
+The table app from the benchmark is a 73 KB download, just under React's 77 KB. Ripple needs 11 KB for the same app. Most of that is Varney and Blood themselves: an app with nothing but two counters already takes about 60 KB.
 
 Blood notes for each check where it failed, and that is a third of the file. For production, `pack.mjs` from the [repository](https://github.com/michelengelen/varney) keeps the checks and drops the notes. A failed check still stops the app, but the error no longer says where.
 

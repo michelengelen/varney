@@ -3,6 +3,7 @@
 
 const OPEN = 0, EVENT = 1, MESSAGE = 2, UPDATE = 3, READ = 4, STATS = 5
 const NONE = 0xffffffff, SAME = 0xffffffff, SKIP_BIT = 0x80000000
+const TEXT = 0, CLASS = 1, ATTRIBUTE = 2   // what a varying value of a shape is
 const SVG = 'http://www.w3.org/2000/svg'
 const ready = new WeakSet()            // instances that have run before
 // These never bubble, so the container has to catch them on the way down.
@@ -32,7 +33,10 @@ export async function mount(app, container, { entry = 'varney', onMessage = () =
   const shown = new WeakMap()        // form field -> the value Blood wants
   const outbox = []                  // messages to the page, sent once drawing is done
   let buffer = 0, room = 0           // memory shared for data in either direction
+  let bytes = null, words32 = null   // all of the app's memory, see `look`
   let ran = 0, edits = 0, dead = false, drawing = false
+  // An answer has 64 bits. Read back as two numbers, which is much quicker than BigInt arithmetic.
+  const answer = new BigUint64Array(1), half = new Uint32Array(answer.buffer)
 
   function reserve(size) {
     if (size <= room) return
@@ -41,90 +45,110 @@ export async function mount(app, container, { entry = 'varney', onMessage = () =
     buffer = blood.blood_alloc(room, 16) >>> 0
   }
 
+  // Views of the memory are kept, since making one for every event takes longer than using it.
+  // When the memory grows, the old ones are of no use.
+  function look() {
+    if (bytes === null || bytes.buffer !== blood.memory.buffer) {
+      bytes = new Uint8Array(blood.memory.buffer)
+      words32 = new Uint32Array(blood.memory.buffer)
+    }
+  }
+
+  // Leaves the answer in `half`.
   function call(op) {
-    if (dead) return 0n
+    if (dead) { answer[0] = 0n; return }
     try {
-      return BigInt.asUintN(64, blood[entry](root, op, buffer, room))
+      answer[0] = run(root, op, buffer, room)
     } catch (error) {
       dead = true
       throw new Error(`varney app stopped${trapPlace(blood)}`, { cause: error })
     }
   }
 
-  // Numbers, then texts with their length in front.
-  function send(op, head, texts) {
-    let most = head.length * 4
-    for (const text of texts) most += 4 + text.length * 3
-    reserve(most)
-    const view = new DataView(blood.memory.buffer, buffer, most)
-    let at = 0
-    for (const word of head) { view.setUint32(at, word, true); at += 4 }
-    for (const text of texts) {
-      const size = text ? encoder.encodeInto(text, new Uint8Array(blood.memory.buffer, buffer + at + 4, text.length * 3)).written : 0
-      view.setUint32(at, size, true)
-      at += 4 + size
-    }
-    return update(op)
+  // Puts a text with its length in front at `at`. Returns where it ends.
+  function put(text, at) {
+    let size = text.length
+    // Most are empty or a few plain letters, which take longer to hand to the encoder than to write.
+    let k = 0
+    if (size < 24) for (let c; k < size && (c = text.charCodeAt(k)) < 128; k++) bytes[at + 4 + k] = c
+    if (k < size) size = encoder.encodeInto(text, bytes.subarray(at + 4, at + 4 + size * 3)).written
+    bytes[at] = size; bytes[at + 1] = size >> 8; bytes[at + 2] = size >> 16; bytes[at + 3] = size >> 24
+    return at + 4 + size
   }
 
   // Has the app do something and brings the page up to date, all in one call. Returns what the
   // handlers said.
   function update(op) {
-    const answer = call(op), high = Number(answer >> 30n), chars = Number(answer & 0x3fffffffn), words = high % 0x40000000
+    call(op)
+    const low = half[0], high = half[1]
+    const chars = low & 0x3fffffff, words = (high & 0xfffffff) * 4 + (low >>> 30)
     if (words) {
       if (words + chars > room) { reserve(words + chars); call(READ) }
       draw(words, chars)
     }
     if (onUpdate) {
-      const stats = call(STATS)
-      const now = { ran: Number(stats >> 32n), edits: Number(stats & 0xffffffffn) }
+      call(STATS)
+      const now = { ran: half[1], edits: half[0] }
       onUpdate({ ran: now.ran - ran, edits: now.edits - edits })
       ran = now.ran
       edits = now.edits
     }
-    return Math.floor(high / 0x40000000)
+    return high >>> 28
   }
 
   // Last, so that nothing the page does with a message gets in the way.
   function tell() { if (outbox.length) for (const message of outbox.splice(0)) onMessage(...message) }
 
+  let ops = null, at = 0             // the edits, and the next one
+  let text = '', from = 0            // their texts in one piece, and where the next one starts
+  let focused = null                 // what had the focus before the first move
+  const places = []                  // where nodes went before the current place
+  const selects = []                 // selects to set once their options are there
+
   function draw(words, chars) {
-    // Moving a node takes its focus away. Give it back, and keep the app from hearing about it.
-    const focused = document.activeElement
+    look()
     drawing = true
     try {
-      apply(new Uint32Array(blood.memory.buffer, buffer, words / 4), chars ? decoder.decode(new Uint8Array(blood.memory.buffer, buffer + words, chars)) : '')
-      if (focused !== document.activeElement && container.contains(focused)) focused.focus({ preventScroll: true })
+      text = chars ? decoder.decode(bytes.subarray(buffer + words, buffer + words + chars)) : ''
+      ops = words32
+      at = buffer / 4
+      from = 0
+      apply(at + words / 4)
+      if (selects.length) for (const [select, value] of selects) select.value = value
+      // Moving a node takes its focus away. Give it back, and keep the app from hearing about it.
+      if (focused && focused !== document.activeElement && container.contains(focused)) focused.focus({ preventScroll: true })
     } finally {
       drawing = false
+      text = ''
+      focused = null
+      if (places.length) places.length = 0
+      if (selects.length) selects.length = 0
+      // Or it would keep a removed page alive.
+      if (strayed) { texts.currentNode = document; strayed = false }
     }
   }
 
-  function apply(ops, text) {
-    const end = ops.length
-    let at = 0, from = 0
+  const chars = n => text.substring(from, from += n)
+
+  // An element word by word, up to its closing word.
+  function build() {
+    let x = null
+    for (;;) switch (ops[at++]) {
+      case 1: case 2: {
+        const child = ops[at - 1] === 2 ? document.createElementNS(SVG, names[ops[at++]]) : document.createElement(names[ops[at++]])
+        if (x) x.appendChild(child)
+        x = child
+        break
+      }
+      case 3: { const name = names[ops[at++]]; attribute(x, name, chars(ops[at++])); break }
+      case 4: x.appendChild(document.createTextNode(chars(ops[at++]))); break
+      case 5: if (!x.parentNode) return x; x = x.parentNode
+    }
+  }
+
+  function apply(end) {
     let node = null                  // the selected node
     let parent = null, before = null // where new nodes go
-    const places = []                // and where they went before that
-    const selects = []
-    const chars = n => text.substring(from, from += n)
-
-    // An element word by word, up to its closing word.
-    function build() {
-      let x = null
-      for (;;) switch (ops[at++]) {
-        case 1: case 2: {
-          const child = ops[at - 1] === 2 ? document.createElementNS(SVG, names[ops[at++]]) : document.createElement(names[ops[at++]])
-          if (x) x.appendChild(child)
-          x = child
-          break
-        }
-        case 3: { const name = names[ops[at++]]; attribute(x, name, chars(ops[at++]), selects); break }
-        case 4: x.appendChild(document.createTextNode(chars(ops[at++]))); break
-        case 5: if (!x.parentNode) return x; x = x.parentNode
-      }
-    }
-
     while (at < end) {
       switch (ops[at++]) {
         case 6: { // Copies of a shape. The original gets the new values, then all of it is copied
@@ -135,9 +159,7 @@ export async function mount(app, container, { entry = 'varney', onMessage = () =
             for (let d = 0; d < wide; d++) {
               const size = ops[at++]
               if (size === SAME) continue
-              const slot = slots[d]
-              if (slot.name === null) slot.node.data = text.substring(from, from += size)
-              else attribute(slot.node, slot.name, chars(size), selects)
+              set(slots[d], slots[d].node, text.substring(from, from += size))
             }
             const copy = model.cloneNode(true)
             copy.$varney = id
@@ -148,9 +170,7 @@ export async function mount(app, container, { entry = 'varney', onMessage = () =
         }
         case 7: { // one value of a copy
           const top = nodes[ops[at++]], slot = shapes[ops[at++]].values[ops[at++]]
-          const x = slot.find(top), value = chars(ops[at++])
-          if (slot.name === null) x.data = value
-          else attribute(x, slot.name, value, selects)
+          set(slot, slot.find(top), chars(ops[at++]))
           break
         }
         case 8: { places.push(parent, before); parent = nodes[ops[at++]]; const id = ops[at++]; before = id ? nodes[id] : null; break }
@@ -163,7 +183,7 @@ export async function mount(app, container, { entry = 'varney', onMessage = () =
         }
         case 12: name_it(node, ops[at++]); break
         case 13: node.data = chars(ops[at++]); break
-        case 14: { const name = names[ops[at++]]; attribute(node, name, chars(ops[at++]), selects); break }
+        case 14: { const name = names[ops[at++]]; attribute(node, name, chars(ops[at++])); break }
         case 15: drop(node, names[ops[at++]]); break
         case 16: places.push(parent, before); parent = node; before = node.firstChild; break
         case 17: for (let k = ops[at++]; k; k--) before = before.nextSibling; break
@@ -182,12 +202,13 @@ export async function mount(app, container, { entry = 'varney', onMessage = () =
         case 19: nodes[ops[at++]].remove(); break
         case 20: nodes[ops[at++]].textContent = ''; break
         case 21: { const first = ops[at++], count = ops[at++]; nodes.fill(undefined, first, first + count); break }
-        case 22: { const x = nodes[ops[at++]], host = nodes[ops[at++]], id = ops[at++]; host.insertBefore(x, id ? nodes[id] : null); break }
+        case 22: { focused ??= document.activeElement; const x = nodes[ops[at++]], host = nodes[ops[at++]], id = ops[at++]; host.insertBefore(x, id ? nodes[id] : null); break }
         case 4: { const id = ops[at++]; shapes[id] = { model: build(), slots: [], values: [] }; break }
         case 5: { // where a value of a shape is
           const shape = shapes[ops[at++]], number = ops[at++], name = ops[at++], count = ops[at++]
-          const find = way(ops.slice(at, at += count), shape.model, name === NONE)
-          const slot = { node: find(shape.model), name: name === NONE ? null : names[name], find }
+          const find = way(Array.from(ops.subarray(at, at += count)), shape.model, name === NONE)
+          const target = find(shape.model), kind = name === NONE ? TEXT : names[name] === 'class' && typeof target.className === 'string' ? CLASS : ATTRIBUTE
+          const slot = { node: target, name: name === NONE ? null : names[name], kind, find }
           shape.slots.push(slot)
           shape.values[number] = slot
           break
@@ -198,8 +219,13 @@ export async function mount(app, container, { entry = 'varney', onMessage = () =
         default: throw new Error(`varney: unknown op ${ops[at - 1]}; varney.js and the app are from different versions`)
       }
     }
-    for (const [select, value] of selects) select.value = value
-    texts.currentNode = document    // or it would keep a removed page alive
+  }
+
+  // Gives a varying value of a shape to a node.
+  function set(slot, node, value) {
+    if (slot.kind === TEXT) node.data = value
+    else if (slot.kind === CLASS) node.className = value
+    else attribute(node, slot.name, value)
   }
 
   function name_it(node, id) {
@@ -207,7 +233,7 @@ export async function mount(app, container, { entry = 'varney', onMessage = () =
     if (node.nodeType === 1) node.$varney = id
   }
 
-  function attribute(node, name, value, selects) {
+  function attribute(node, name, value) {
     if (name === 'class' && node.className !== undefined && typeof node.className === 'string') { node.className = value; return }
     // Handlers belong in Blood. An inline one could only come from untrusted attribute names.
     if (/^on/i.test(name)) return
@@ -244,11 +270,21 @@ export async function mount(app, container, { entry = 'varney', onMessage = () =
         node = node.parentNode
       }
       if (node === container) return
-      const flags = event.target.checked | event.shiftKey << 1 | event.ctrlKey << 2 | event.altKey << 3 | event.metaKey << 4 | direct << 5
-      const answer = send(EVENT, [node.$varney, steps.length, ...steps.reverse(), flags, id, event.type === 'scroll' ? event.target.scrollTop : 0], [String(event.target.value ?? ''), event.key ?? ''])
-      if (!(answer & 4)) return
-      if (answer & 1) event.preventDefault()
-      if (answer & 2) event.stopPropagation()
+      const value = String(event.target.value ?? ''), key = String(event.key ?? '')
+      reserve(28 + steps.length * 4 + (value.length + key.length) * 3)
+      look()
+      let to = buffer / 4
+      words32[to++] = node.$varney
+      words32[to++] = steps.length
+      for (let k = steps.length; k--;) words32[to++] = steps[k]
+      words32[to++] = event.target.checked | event.shiftKey << 1 | event.ctrlKey << 2 | event.altKey << 3 | event.metaKey << 4 | direct << 5
+      words32[to++] = id
+      words32[to++] = type === 'scroll' ? event.target.scrollTop : 0
+      put(key, put(value, to * 4))
+      const said = update(EVENT)
+      if (!(said & 4)) return
+      if (said & 1) event.preventDefault()
+      if (said & 2) event.stopPropagation()
       hold(event.target)
       tell()
     }, direct)
@@ -263,13 +299,23 @@ export async function mount(app, container, { entry = 'varney', onMessage = () =
   }
 
   reserve(4096)
+  const run = blood[entry]
   let root = 0n
-  root = call(OPEN)
+  call(OPEN)
+  root = answer[0]
   container.replaceChildren()
   update(UPDATE)
   tell()
   return {
-    send(name, payload = '') { send(MESSAGE, [], [name, payload]); tell() },
+    send(name, payload = '') {
+      name = String(name)
+      payload = String(payload)
+      reserve(8 + (name.length + payload.length) * 3)
+      look()
+      put(payload, put(name, buffer))
+      update(MESSAGE)
+      tell()
+    },
     /** What the app thinks the page is. Only for apps with a `varney_html` export, see `varney.serve_html`. */
     html() {
       const read = () => Number(blood[`${entry}_html`](root, buffer, room))
@@ -298,15 +344,17 @@ async function start(app) {
 // touched on the way costs something, so for a text the browser's own walk from text to text is
 // used where that is shorter.
 const texts = globalThis.document?.createTreeWalker(document, NodeFilter.SHOW_TEXT)   // no document when a server only imports this
+let strayed = false                    // the walker is at a node of the page
 function way(steps, model, toText) {
   if (steps.length === 0) return x => x
   const walk = x => { for (let k of steps) { x = x.firstChild; while (k--) x = x.nextSibling } return x }
   if (!toText) return walk
   const target = walk(model)
   let nth = 1
+  strayed = true
   for (texts.currentNode = model; texts.nextNode() !== target;) nth++
   if (nth >= steps.reduce((sum, k) => sum + k + 1, 0)) return walk
-  return x => { texts.currentNode = x; for (let k = nth; k; k--) x = texts.nextNode(); return x }
+  return x => { strayed = true; texts.currentNode = x; for (let k = nth; k; k--) x = texts.nextNode(); return x }
 }
 
 // Blood leaves the place of the last trap in memory: kind, expression, function name.

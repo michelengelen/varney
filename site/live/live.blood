@@ -1,0 +1,19 @@
+namespace live
+
+// The live parts of the site, one export for each. `site.js` mounts them where a page has a part of
+// that name.
+
+@export("flip")
+pub fn flip(root: u64, op: u32, mut data: [u8]) -> u64 { varney.serve(root, op, mut data, parts.Flip {}) { _ => } }
+
+@export("copy")
+pub fn copy(root: u64, op: u32, mut data: [u8]) -> u64 { varney.serve(root, op, mut data, parts.Copy {}) { _ => } }
+
+@export("search")
+pub fn search(root: u64, op: u32, mut data: [u8]) -> u64 { varney.serve(root, op, mut data, parts.Search {}) { _ => } }
+
+@export("counters")
+pub fn counters(root: u64, op: u32, mut data: [u8]) -> u64 { varney.serve(root, op, mut data, parts.Counters {}) { mut c => c.add<parts.Counter>() } }
+
+@export("ran")
+pub fn ran(root: u64, op: u32, mut data: [u8]) -> u64 { varney.serve(root, op, mut data, parts.Ran {}) { _ => } }

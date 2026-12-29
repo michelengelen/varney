@@ -1,0 +1,131 @@
+namespace html
+
+/// A library in the race: how long it takes, and that as a part of the longest.
+@derive(bind.Pack, std.Json) struct Bar { name: str, time: str, share: str }
+
+/// The home page. The code is that of the live counters, and the times come from the readme.
+@derive(bind.Pack, std.Json) pub struct Home { repo: str, counter: Vec<Span>, race: Vec<Bar> }
+
+impl varney.Component for Home {
+    fn name() -> str { "Home" }
+    fn draw(h: Home, mut ui: varney.Ui) {
+        ui.div(class: "sky") { mut ui =>
+            top(mut ui, h.repo)
+            hero(mut ui)
+            ui.div(class: "ground") { _ => }
+        }
+        ui.el("main") { mut ui =>
+            component(mut ui, h.counter)
+            sleeps(mut ui)
+            compare(mut ui, h)
+        }
+        ui.el("footer", class: "foot") { mut ui => ui.div() { mut ui =>
+            picture(mut ui, "art/icon.svg", width: 48, height: 48)
+            ui.p("Varney is an experiment, written for Blood 0.0.23. Both will change.")
+            ui.a("Read the quick start", href: "quick-start.html") { _ => }
+        } }
+    }
+}
+
+fn top(mut ui: varney.Ui, repo: str) {
+    ui.el("header", class: "home-top") { mut ui =>
+        ui.el("a") { mut ui =>
+            ui.attr("href", "index.html")
+            ui.attr("aria-label", "Varney home")
+            wordmark(mut ui)
+        }
+        ui.el("nav") { mut ui =>
+            ui.attr("aria-label", "Main")
+            ui.a("Docs", href: "quick-start.html") { _ => }
+            ui.a("Benchmarks", href: "#compare") { _ => }
+            ui.a("GitHub", href: repo.clone()) { _ => }
+            live(mut ui, "flip", parts.Flip {})
+        }
+    }
+}
+
+fn hero(mut ui: varney.Ui) {
+    ui.div(class: "hero", id: "main") { mut ui =>
+        ui.div(class: "hero-text") { mut ui =>
+            ui.h1("Varney runs on Blood")
+            ui.p("A UI library for the Blood language. Write components the way you would in React. Only the ones whose data changed run again.")
+            ui.div(class: "hero-links") { mut ui =>
+                ui.a("Start building", class: "button", href: "quick-start.html") { _ => }
+                ui.a("See how fast it is", href: "#compare") { _ => }
+            }
+        }
+        ui.div(class: "scene") { mut ui =>
+            picture(mut ui, "scene/moon.svg", class: "disc in-night")
+            picture(mut ui, "scene/sun.svg", class: "disc in-day")
+            picture(mut ui, "art/bat.svg", class: "bat flap-a in-night")
+            picture(mut ui, "art/bat2.svg", class: "bat flap-b in-night")
+            picture(mut ui, "art/idle.svg", class: "varney in-night", alt: "Varney, a small smiling vampire in a red hood shaped like a drop of blood")
+            picture(mut ui, "art/blink.svg", class: "varney blink in-night")
+            picture(mut ui, "art/shades.svg", class: "varney in-day", alt: "Varney, a small vampire in a red hood, wearing sunglasses because it is day")
+        }
+    }
+}
+
+fn component(mut ui: varney.Ui, counter: Vec<Span>) {
+    ui.section(class: "band") { mut ui =>
+        ui.h2("A struct and a draw function")
+        ui.p("That is a whole component. State, effects and events look like the ones you know from React.", class: "lead")
+        ui.div(class: "pair") { mut ui =>
+            code(mut ui, counter, false)
+            ui.div(class: "live") { mut ui =>
+                live(mut ui, "counters", parts.Counters {})
+                live(mut ui, "ran", parts.Ran {})
+            }
+        }
+    }
+}
+
+fn sleeps(mut ui: varney.Ui) {
+    ui.section(class: "sleeps") { mut ui => ui.div() { mut ui =>
+        picture(mut ui, "art/asleep.svg", alt: "Varney asleep, hanging upside down from the line above")
+        ui.div() { mut ui =>
+            ui.h2("If nothing changed, he sleeps")
+            ui.p("A component remembers which values it read. Change one of them and that component runs again. The rest of the page stays asleep.")
+        }
+    } }
+}
+
+fn compare(mut ui: varney.Ui, h: Home) {
+    ui.section(class: "band narrow", id: "compare") { mut ui =>
+        ui.h2("Close to hand-written JavaScript")
+        ui.p("Average script time over nine jobs in the same table app, with plain JavaScript as 1. Shorter is faster.", class: "lead")
+        ui.ul(class: "race") { mut ui => for bar in h.race {
+            ui.el("li") { mut ui =>
+                if bar.name == "Varney" { ui.attr("class", "us") }
+                ui.span(bar.name)
+                ui.el("i", style: "--of:${bar.share}") { _ => }
+                ui.text(bar.time)
+            }
+        } }
+        ui.el("p", class: "small") { mut ui =>
+            ui.text("Varney isn't first at everything. Ripple and Vue Vapor select a row faster, and four libraries update every tenth row faster. The table app is a 73 KB download, just under React's 77 KB. The ")
+            ui.a("full table", href: "${h.repo}#speed") { _ => }
+            ui.text(" has every number and how they were measured.")
+        }
+    }
+}
+
+/// The page for an address that leads nowhere.
+@derive(bind.Pack, std.Json) pub struct Lost {}
+
+impl varney.Component for Lost {
+    fn name() -> str { "Lost" }
+    fn draw(_l: Lost, mut ui: varney.Ui) {
+        ui.el("main", class: "lost") { mut ui => ui.div() { mut ui =>
+            picture(mut ui, "art/asleep.svg", alt: "Varney asleep, hanging upside down from the top of the page", width: 248, height: 240)
+            ui.div() { mut ui =>
+                ui.h1("Nobody's up at this address")
+                ui.p("The page moved or never existed. Check the link, or start again from the docs.")
+                ui.el("p", class: "hero-links") { mut ui =>
+                    ui.a("Open the quick start", class: "button", href: "quick-start.html") { _ => }
+                    ui.a("Go to the home page", class: "plain", href: "index.html") { _ => }
+                }
+            }
+        } }
+    }
+}

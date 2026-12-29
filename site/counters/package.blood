@@ -1,2 +1,0 @@
-/// The live counters on the home page.
-Package { name: "counters", caps: [], deps: [Dep { name: "varney", caps: [] }], ffi: Ffi { symbols: ["varney"] } }
