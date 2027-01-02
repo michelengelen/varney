@@ -92,6 +92,15 @@ await check('a move in the town runs two components, with the mouse, the keys an
   await page.keyboard.press('ArrowLeft'); assert.equal(await at(), 999)
   console.log('    ' + await said())
   assert.equal(await said(), '5 moves ran 10 components. React without memo: 5,005')
+  // While he flies he covers no window but his own, and he is in full size when he stays.
+  await town.locator('i').nth(404).hover()
+  const sizes = await page.evaluate(() => {
+    const here = document.querySelector('.town .here'), land = document.querySelector('.town').getAnimations({ subtree: true }).find(a => a.animationName === 'land')
+    const size = () => { const s = getComputedStyle(here, '::after'); return parseFloat(s.width) * (s.scale === 'none' ? 1 : +s.scale) }
+    land.pause(); land.currentTime = 200; const flies = size(); land.finish()
+    return [flies <= here.offsetWidth + 1, size()]
+  })
+  assert.deepEqual(sizes, [true, 40])
   // The page shows the code that runs.
   const source = readFileSync(new URL('../site/parts/town.blood', import.meta.url), 'utf8'), shown = await page.locator('#town pre').allTextContents()
   assert.equal(shown.length, 2)
@@ -108,6 +117,7 @@ await check('a move in the town runs two components, with the mouse, the keys an
     assert.match(await said(), /^12 moves/); assert.equal(await height(), before, `the tally grows at ${width}`)
   }
   await page.emulateMedia({ reducedMotion: 'reduce' }); assert.equal(await town.locator('i').first().evaluate(x => getComputedStyle(x).transitionDuration), '0s')
+  assert.equal(await page.evaluate(() => document.querySelector('.town').getAnimations({ subtree: true }).length), 0)
   const phone = await open('index.html', { viewport: { width: 390, height: 850 }, hasTouch: true, isMobile: true })
   await awake(phone); await phone.locator('.town i').nth(640).tap()
   assert.match((await phone.locator('.tally').innerText()).replace(/\s+/g, ' '), /^1 move ran 2 components\./)

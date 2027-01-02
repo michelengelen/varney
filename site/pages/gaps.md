@@ -1,6 +1,6 @@
 # What is missing
 
-Varney is an experiment, written for Blood 0.0.23, which is an early pre-alpha itself. Both will change. Here is what to know before you build on it.
+Varney is an alpha, written for Blood 0.0.23, which is an early pre-alpha itself. Both will change. Here is what to know before you build on it.
 
 ## Compared with React
 

@@ -1,13 +1,13 @@
 # Quick start
 
-Build two counters, put them on a page, and see that clicking one leaves the other alone. You need Blood 0.0.23, Clang 16 or later and `wasm-ld`.
+Build two counters, put them on a page, and see that clicking one leaves the other alone. You need Blood 0.0.23 (0.0.29 works too), Clang 16 or later and `wasm-ld`.
 
 ## 1. Add Varney
 
 ```sh
 blood new hello
 cd hello
-blood pkg add github:michelengelen/varney@v0.4.0 --path varney
+blood pkg add github:michelengelen/varney@v0.5.0-alpha.1 --path varney
 ```
 
 Then let the browser call your app. Add this line to `package.blood`:
@@ -86,7 +86,7 @@ Save [varney.js](../../varney/js/varney.js) next to it, and add an `index.html`:
 
 Browsers only load modules from a server, so start one in that folder, for example with `npx serve`.
 
-If you use a bundler, run `npm install @varney/browser` instead of saving the file, and import `mount` from there.
+If you use a bundler, run `npm install @varney/browser@0.5.0-alpha.1` instead of saving the file, and import `mount` from there. Keep both halves at the same version.
 
 ## If you know React
 

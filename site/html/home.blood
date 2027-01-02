@@ -21,7 +21,7 @@ impl varney.Component for Home {
         }
         ui.el("footer", class: "foot") { mut ui => ui.div() { mut ui =>
             picture(mut ui, "art/icon.svg", width: 48, height: 48)
-            ui.p("Varney is an experiment, written for Blood 0.0.23. Both will change.")
+            ui.p("Varney is an alpha, written for Blood 0.0.23. Both will change.")
             ui.a("Read the quick start", href: "quick-start.html") { _ => }
         } }
     }

@@ -311,7 +311,7 @@ pub fn List.sort_by<T: bind.Pack>(l: List<T>, mut ui: Ui, f: (T, T) -> std.Order
 }
 
 /// Changes the item at `place`.
-pub fn List.update<T: bind.Pack>(l: List<T>, mut ui: Ui, place: u64, f: (mut T) -> ()) {
+pub fn List.update<T: bind.Pack + std.Storable>(l: List<T>, mut ui: Ui, place: u64, f: (mut T) -> ()) {
     let i = ui.core.start_change(l.id, l.gen)
     if place >= ui.core.lists[i].order.len() { return }
     let e = ui.core.lists[i].order[place]
@@ -321,7 +321,7 @@ pub fn List.update<T: bind.Pack>(l: List<T>, mut ui: Ui, place: u64, f: (mut T) 
 }
 
 /// Changes this item in place: `todo.update(mut ui) { mut t => t.done = true }`.
-pub fn Item.update<T: bind.Pack>(item: Item<T>, mut ui: Ui, f: (mut T) -> ()) {
+pub fn Item.update<T: bind.Pack + std.Storable>(item: Item<T>, mut ui: Ui, f: (mut T) -> ()) {
     let i = item.list.to_u64()
     if !ui.core.has_item(i, item.index, item.serial) { return }
     let gen = ui.core.lists[i].gen

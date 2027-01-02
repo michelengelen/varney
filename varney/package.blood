@@ -1,6 +1,6 @@
 /// React's syntax, Meteor's tracking, for Blood.
 Package {
     name: "varney"
-    version: "0.4.0"
+    version: "0.5.0-alpha.1"
     caps: []
 }

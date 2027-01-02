@@ -61,6 +61,7 @@ pre code { font: inherit }
   html { scroll-behavior: auto }
   .blink, .flap-a, .flap-b { animation: none }
   .town i { transition: none }
+  .town .here::after { animation: none !important }
 }
 
 /* Home */
@@ -103,6 +104,10 @@ pre code { font: inherit }
 :where(.town:is(:hover, :focus)) i { transition: background-color 1.5s }
 .town .here { z-index: 1; background-color: var(--lit); transition: none }
 .town .here::after { content: ''; position: absolute; inset: 50% auto auto 50%; width: 40px; height: 40px; margin: -24px 0 0 -20px; background: url(art/icon.svg) center/contain; image-rendering: pixelated; pointer-events: none }
+/* He is as small as his window while he flies, and grows when he stays. In full size he covers the windows
+   around him, and their lights would go out behind him and flash again after he left. */
+[data-live=town]:not([inert]) .here::after { transform-origin: 50% 60%; animation: land .1s .25s backwards }
+@keyframes land { from { scale: .4 } }
 .town:focus-visible::before { content: 'Left and right move him'; position: absolute; z-index: 1; top: 0; left: 0; padding: 4px 12px; background: var(--link); color: var(--page) }
 .tally { display: flex; flex-wrap: wrap; gap: 4px 40px; margin: 20px 0 56px; font-size: 22px; font-variant-numeric: tabular-nums }
 .tally p { margin: 0; color: var(--soft) }

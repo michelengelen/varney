@@ -2,7 +2,9 @@
 
 # Varney
 
-A UI library for [Blood](https://github.com/anomalyco/blood) with React's syntax and Meteor's tracking: a component runs again when a value it read changes, and nothing else does. An experiment, written against Blood 0.0.23, which is itself early pre-alpha.
+A UI library for [Blood](https://github.com/anomalyco/blood) with React's syntax and Meteor's tracking: a component runs again when a value it read changes, and nothing else does. The [documentation](https://michelengelen.github.io/varney/) has a live demo and a quick start.
+
+> **This is an alpha.** The API will change, and so will Blood: Varney is written for Blood 0.0.23, which is itself early pre-alpha. Do not use it in production. Read [what is missing](https://michelengelen.github.io/varney/gaps.html) before you build on it.
 
 ```blood
 @derive(bind.Pack) pub struct Counter { name: str }
@@ -26,7 +28,7 @@ Put it on the page from another component with `ui.put(Counter { name: "A" })`.
 ## Install
 
 ```sh
-blood pkg add github:michelengelen/varney@v0.4.0 --path varney
+blood pkg add github:michelengelen/varney@v0.5.0-alpha.1 --path varney
 ```
 
 Let the browser call your app by adding this to its `package.blood`:
@@ -35,7 +37,7 @@ Let the browser call your app by adding this to its `package.blood`:
 ffi: Ffi { symbols: ["varney"] }
 ```
 
-For the browser half, run `npm install @varney/browser`, or copy the one file `varney/js/varney.js` next to your page.
+For the browser half, run `npm install @varney/browser@0.5.0-alpha.1`, or copy the one file `varney/js/varney.js` next to your page. Keep both halves at the same version.
 
 ## Coming from React
 

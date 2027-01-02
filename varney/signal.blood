@@ -108,7 +108,7 @@ pub fn Signal.is<T: bind.Pack>(s: Signal<T>, mut ui: Ui, x: T) -> bool {
 pub fn Signal.set<T: bind.Pack>(s: Signal<T>, mut ui: Ui, move value: T) { ui.core.write(s.id, s.gen, pack(value)) }
 
 /// Changes the latest value in place: `count.update(mut ui) { mut n => n += 1 }`.
-pub fn Signal.update<T: bind.Pack>(s: Signal<T>, mut ui: Ui, f: (mut T) -> ()) {
+pub fn Signal.update<T: bind.Pack + std.Storable>(s: Signal<T>, mut ui: Ui, f: (mut T) -> ()) {
     let i = s.id.to_u64()
     if !ui.core.signals[i].alive || ui.core.signals[i].gen != s.gen { return }
     let value = unpack<T>(ui.core.signals[i].value)
@@ -117,7 +117,7 @@ pub fn Signal.update<T: bind.Pack>(s: Signal<T>, mut ui: Ui, f: (mut T) -> ()) {
 }
 
 pub fn State.set<T: bind.Pack>(s: State<T>, mut ui: Ui, move value: T) { s.signal.set(mut ui, move value) }
-pub fn State.update<T: bind.Pack>(s: State<T>, mut ui: Ui, f: (mut T) -> ()) { s.signal.update(mut ui, f) }
+pub fn State.update<T: bind.Pack + std.Storable>(s: State<T>, mut ui: Ui, f: (mut T) -> ()) { s.signal.update(mut ui, f) }
 
 /// Runs `f` once, after the component first appears on the page.
 pub fn Ui.use_mount(mut ui: Ui, f: (mut Ui) -> ()) { ui.use_effect(0u64, f) }
