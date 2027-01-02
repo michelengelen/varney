@@ -1,5 +1,5 @@
 // Mounts the live parts of the page: the day and night button, search, the copy buttons and the
-// counters. All of them are Varney components, see `parts/`. A component can't reach the clipboard
+// town. All of them are Varney components, see `parts/`. A component can't reach the clipboard
 // or load a file, so it sends a message, and the answer is here. The pages can be read without this.
 import { mount } from './varney.js'
 
@@ -66,15 +66,14 @@ try { instance = await start() } catch (error) {
   }
   throw error
 }
-let clicked = false
 for (const box of boxes) {
   const entry = box.dataset.live
   const app = apps[entry] = await mount(instance, box, {
     entry,
     onMessage(name, payload) { return ANSWERS[entry][name](app, box, payload) },
-    // The line below the counters says how little a click takes.
-    onUpdate: entry !== 'counters' ? null : ({ ran, edits }) => { if (clicked) apps.ran.send('ran', `${ran} ${edits}`) },
+    // The tally below the town counts what each move takes. Drawing the town itself is no move: then
+    // `apps` does not have it yet.
+    onUpdate: entry !== 'town' ? null : ({ ran }) => { if (ran && apps.town) apps.tally?.send('ran', ran) },
   })
-  if (entry === 'counters') box.addEventListener('click', event => { clicked = event.target.closest('button') !== null }, true)
   box.inert = false
 }

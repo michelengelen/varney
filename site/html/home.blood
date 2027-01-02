@@ -3,8 +3,8 @@ namespace html
 /// A library in the race: how long it takes, and that as a part of the longest.
 @derive(bind.Pack, std.Json) struct Bar { name: str, time: str, share: str }
 
-/// The home page. The code is that of the live counters, and the times come from the readme.
-@derive(bind.Pack, std.Json) pub struct Home { repo: str, counter: Vec<Span>, race: Vec<Bar> }
+/// The home page. The code is that of the live town, and the times come from the readme.
+@derive(bind.Pack, std.Json) pub struct Home { repo: str, town: Vec<Span>, window: Vec<Span>, race: Vec<Bar> }
 
 impl varney.Component for Home {
     fn name() -> str { "Home" }
@@ -15,7 +15,7 @@ impl varney.Component for Home {
             ui.div(class: "ground") { _ => }
         }
         ui.el("main") { mut ui =>
-            component(mut ui, h.counter)
+            town(mut ui, h)
             sleeps(mut ui)
             compare(mut ui, h)
         }
@@ -66,16 +66,37 @@ fn hero(mut ui: varney.Ui) {
     }
 }
 
-fn component(mut ui: varney.Ui, counter: Vec<Span>) {
-    ui.section(class: "band") { mut ui =>
-        ui.h2("A struct and a draw function")
-        ui.p("That is a whole component. State, effects and events look like the ones you know from React.", class: "lead")
+fn town(mut ui: varney.Ui, h: Home) {
+    ui.section(class: "band", id: "town") { mut ui =>
+        ui.h2("One move runs two components")
+        ui.p("This town has 1,000 windows, and each one is a component. Point at a window and Varney flies there. Only the window he leaves and the window he enters run again.", class: "lead")
+        live(mut ui, "town", parts.Town {})
+        live(mut ui, "tally", parts.Tally {})
         ui.div(class: "pair") { mut ui =>
-            code(mut ui, counter, false)
-            ui.div(class: "live") { mut ui =>
-                live(mut ui, "counters", parts.Counters {})
-                live(mut ui, "ran", parts.Ran {})
+            code(mut ui, h.town, false)
+            ui.div() { mut ui =>
+                why(mut ui, "The town is drawn once", "`Town` makes the signal and hands it down. It doesn't read the value, so a new value is no reason to draw it again.")
+                ui.a("See the whole file", href: "${h.repo}/blob/main/site/parts/town.blood") { _ => }
             }
+        }
+        ui.div(class: "pair") { mut ui =>
+            code(mut ui, h.window, false)
+            ui.div() { mut ui =>
+                why(mut ui, "Each window asks one question", "With `is`, a window runs again only when its own answer changes. Each move changes two of the 1,000 answers.")
+                why(mut ui, "React starts where the state is", "With the state in the town, each move runs the town and every window in it. With `memo` three components run, but React still compares the props of all 1,000 windows. With a store outside React only two run, but all 1,000 windows check the new value. Varney looks up the two that change.")
+            }
+        }
+    }
+}
+
+/// Text between backticks is code.
+fn why(mut ui: varney.Ui, title: str, text: str) {
+    ui.leaf("h3", title)
+    ui.el("p") { mut ui =>
+        let is_code = false
+        for part in std.text.split(text, "`") {
+            if is_code { ui.leaf("code", part) } else { ui.text(part) }
+            is_code = !is_code
         }
     }
 }

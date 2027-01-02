@@ -11,20 +11,20 @@
   color-scheme: dark;
   --page: #16225a; --sky: #16225a; --top: #0b1238; --raise: #1f2d70; --line: #3a4b9c; --text: #fff; --soft: #c9d3ff;
   --link: #ffd75e; --button: #ffd75e; --on-button: #1b1033; --bar: #7f92e6; --us: #ff5470; --ground: #0b1238; --code: #0b1238;
-  --town: url(scene/town-night.svg);
+  --town: url(scene/town-night.svg); --house: #0b1238; --pane: #24357f; --lit: #ffd75e;
 }
 .day {
   color-scheme: light;
   --page: #fff; --sky: #ffe48f; --top: #ffe48f; --raise: #fff1bf; --line: #e3d49a; --text: #1b1033; --soft: #574c73;
   --link: #a8123a; --button: #b5153a; --on-button: #fff; --bar: #b3a9cc; --us: #d3203f; --ground: #1b1033; --code: #16225a;
-  --town: url(scene/town-day.svg);
+  --town: url(scene/town-day.svg); --house: #eba82c; --pane: #ffe48f; --lit: #d3203f;
 }
 .night .in-day, .day .in-night { display: none }
 /* Only marks where a live part goes. */
 [data-live] { display: contents }
 [data-live][hidden] { display: none }
 /* Not mounted after half a second? Then show that it does nothing yet. */
-[inert] :is(.flip, .search, .counter button) { animation: waiting 0s .5s forwards }
+[inert] :is(.flip, .search, .town) { animation: waiting 0s .5s forwards }
 @keyframes waiting { to { opacity: .5 } }
 
 * { box-sizing: border-box }
@@ -60,6 +60,7 @@ pre code { font: inherit }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto }
   .blink, .flap-a, .flap-b { animation: none }
+  .town i { transition: none }
 }
 
 /* Home */
@@ -87,16 +88,37 @@ pre code { font: inherit }
 .band.narrow { max-width: 1000px }
 .band h2, .sleeps h2 { margin-bottom: 12px; font-size: 38px; letter-spacing: -.01em }
 .lead { margin: 0 0 36px; max-width: 38em; color: var(--soft) }
-.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 32px; align-items: stretch }
-.pair .code { display: flex; margin: 0 }
-.pair pre { flex: 1 1 0; min-width: 0; padding: 28px }
-.live { display: flex; flex-direction: column; justify-content: center; gap: 20px; padding: 28px; background: var(--raise) }
-.live > div { display: flex; flex-direction: column; gap: 20px }
-.live p { margin: 0 }
-.counter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 20px 24px; background: var(--page) }
-.counter p { flex: 1 1 150px; font-size: 22px; font-weight: 700 }
-.counter button { min-height: 48px; padding: 0 22px; border: 0; background: var(--button); color: var(--on-button); font: inherit; font-weight: 700; cursor: pointer }
-#ran { color: var(--soft) }
+/* The town. All houses have 100 windows, and differ in how many are side by side. A window fills its
+   whole cell and only paints the middle, so that the mouse is always at one of them. */
+[data-live=town] { display: block; container-type: inline-size }
+.town { --wall: 4px; --street: 10px; --cell: round(down, (100cqw - 170px) / 63, 1px); display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 20px var(--street); position: relative; border-bottom: 16px solid var(--ground); cursor: pointer; -webkit-tap-highlight-color: transparent }
+.house { display: grid; grid-template-columns: repeat(var(--wide, 5), var(--cell)); padding: var(--wall) var(--wall) 0; background: var(--house); forced-color-adjust: none }
+.house:nth-child(3n + 2) { --wide: 10 }
+.house:nth-child(4n + 3) { --wide: 4 }
+@container (max-width: 736px) { .town { --wall: 3px; --street: 4px; --cell: round(down, (100cqw - 96px) / 63, 1px) } }
+/* Two rows of five, each with a street. The first is 34 windows wide. */
+@container (max-width: 480px) { .town { --street: 6px; --cell: round(down, (100cqw - 54px) / 34, 1px); row-gap: 36px; background: linear-gradient(var(--ground) 0 0) 0 calc(50% - 10px) / 100% 16px no-repeat } }
+.town i { position: relative; height: var(--cell); padding: round(var(--cell) / 5, 1px); background: var(--pane) content-box }
+/* The lights he leaves behind. Only while someone plays, or all windows would fade between day and night. */
+:where(.town:is(:hover, :focus)) i { transition: background-color 1.5s }
+.town .here { z-index: 1; background-color: var(--lit); transition: none }
+.town .here::after { content: ''; position: absolute; inset: 50% auto auto 50%; width: 40px; height: 40px; margin: -24px 0 0 -20px; background: url(art/icon.svg) center/contain; image-rendering: pixelated; pointer-events: none }
+.town:focus-visible::before { content: 'Left and right move him'; position: absolute; z-index: 1; top: 0; left: 0; padding: 4px 12px; background: var(--link); color: var(--page) }
+.tally { display: flex; flex-wrap: wrap; gap: 4px 40px; margin: 20px 0 56px; font-size: 22px; font-variant-numeric: tabular-nums }
+.tally p { margin: 0; color: var(--soft) }
+.tally strong { color: var(--text); font-size: 40px; line-height: 1.2 }
+.tally .us { color: var(--us) }
+/* Each on its own line, so that nothing moves when the numbers grow. */
+@media (max-width: 1039px) { .tally { flex-direction: column } }
+@media (max-width: 600px) { .tally { font-size: clamp(14px, 4.4vw, 22px) } .tally strong { font-size: 1.5em } }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px 48px; align-items: center; margin-top: 32px }
+@media (min-width: 1040px) { .pair { grid-template-columns: 650px minmax(0, 1fr) } }
+.pair .code { margin: 0; min-width: 0 }
+.pair h3 { margin: 0 0 6px; font-size: 24px }
+.pair p { margin: 0; color: var(--soft) }
+.pair p + h3 { margin-top: 28px }
+.pair p + a { display: inline-block; padding: 10px 0 }
+.pair p code { color: var(--text); font: .92em var(--mono) }
 
 .sleeps { border-top: 16px solid var(--dusk); background: var(--raise) }
 .sleeps > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 24px 64px; align-items: center; max-width: 1000px; margin: 0 auto; padding: 0 32px 56px }

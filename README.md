@@ -167,7 +167,7 @@ node pack.mjs demo table      # for production; --small for the smallest file
 cd race && npm install --legacy-peer-deps && node build.mjs && node race.mjs
 ```
 
-The website is in `docs/`, built from `site/`, and is a Varney app itself. While it is built, the components in `site/html/` draw every page as HTML, so the pages open at once and can be read without JavaScript. Search, the buttons and the counters in `site/parts/` are drawn along with them, and mounted again in the browser from one file, `live.wasm`.
+The website is in `docs/`, built from `site/`, and is a Varney app itself. While it is built, the components in `site/html/` draw every page as HTML, so the pages open at once and can be read without JavaScript. Search, the buttons and the town in `site/parts/` are drawn along with them, and mounted again in the browser from one file, `live.wasm`.
 
 ```sh
 npm run site                  # writes docs/

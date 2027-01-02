@@ -78,18 +78,39 @@ await check('nothing in the page sources got lost on the way', async () => {
     await page.context().close()
   }
 })
-await check('the counters on the home page run on Varney', async () => {
-  const page = await open('index.html')
-  const counters = page.locator('[data-live=counters]')
+await check('a move in the town runs two components, with the mouse, the keys and a finger', async () => {
+  const page = await open('index.html'), town = page.locator('.town'), said = async () => (await page.locator('.tally').innerText()).replace(/\s+/g, ' ')
+  const at = () => page.evaluate(() => { const all = [...document.querySelectorAll('.town i')], here = all.filter(i => i.className === 'here'); return here.length === 1 && all.length === 1000 ? all.indexOf(here[0]) : null })
   await awake(page)
-  await counters.locator('button').nth(1).click()
-  await counters.locator('button').nth(1).click()
-  assert.deepEqual(await counters.locator('p').allInnerTexts(), ['A is at 0', 'B is at 2'])
-  const said = await page.locator('#ran').innerText()
-  console.log('    ' + said)
-  assert.match(said, /ran 1 component /)
-  await counters.locator('p').first().click()
-  assert.equal(await page.locator('#ran').innerText(), said, 'a click beside the buttons counts')
+  assert.equal(await said(), 'One move runs 2 components. React without memo: 1,001')
+  for (const n of [7, 404, 999]) { await town.locator('i').nth(n).hover(); assert.equal(await at(), n) }
+  assert.equal(await said(), '3 moves ran 6 components. React without memo: 3,003')
+  // Out of the town, and back to where he is.
+  await page.locator('h1').hover(); await town.locator('i').nth(999).hover()
+  assert.match(await said(), /^3 moves/, 'a move to nowhere counts')
+  await town.focus(); await page.keyboard.press('ArrowRight'); assert.equal(await at(), 0)
+  await page.keyboard.press('ArrowLeft'); assert.equal(await at(), 999)
+  console.log('    ' + await said())
+  assert.equal(await said(), '5 moves ran 10 components. React without memo: 5,005')
+  // The page shows the code that runs.
+  const source = readFileSync(new URL('../site/parts/town.blood', import.meta.url), 'utf8'), shown = await page.locator('#town pre').allTextContents()
+  assert.equal(shown.length, 2)
+  for (const [k, name] of ['Town', 'Window'].entries()) assert(source.includes(shown[k]) && shown[k].includes(`struct ${name} `) && shown[k].endsWith('\n    }\n}') && shown[k].includes(`impl varney.Component for ${name} `), `the code of ${name} is not whole`)
+  for (const pre of await page.locator('#town pre').all()) assert(await pre.evaluate(x => x.scrollWidth <= x.clientWidth), 'the code is cut off')
+  // All houses in a row on a wide screen, and five and five on a phone.
+  const rows = p => p.evaluate(() => Object.values(Object.groupBy(document.querySelectorAll('.house'), h => Math.round(h.getBoundingClientRect().bottom))).map(r => r.length))
+  for (const [width, want] of [[1280, [10]], [820, [10]], [560, [10]], [480, [5, 5]], [390, [5, 5]], [320, [5, 5]]]) { await page.setViewportSize({ width, height: 850 }); assert.deepEqual(await rows(page), want, `houses at ${width}`) }
+  // The numbers grow, and nothing below them moves.
+  for (const width of [390, 768]) {
+    await page.setViewportSize({ width, height: 850 }); await page.reload(); await awake(page)
+    const height = () => page.locator('.tally').evaluate(x => x.offsetHeight), before = await height()
+    for (let n = 0; n < 12; n++) await town.locator('i').nth(n * 7).hover()
+    assert.match(await said(), /^12 moves/); assert.equal(await height(), before, `the tally grows at ${width}`)
+  }
+  await page.emulateMedia({ reducedMotion: 'reduce' }); assert.equal(await town.locator('i').first().evaluate(x => getComputedStyle(x).transitionDuration), '0s')
+  const phone = await open('index.html', { viewport: { width: 390, height: 850 }, hasTouch: true, isMobile: true })
+  await awake(phone); await phone.locator('.town i').nth(640).tap()
+  assert.match((await phone.locator('.tally').innerText()).replace(/\s+/g, ' '), /^1 move ran 2 components\./)
 })
 await check('day and night are remembered on other pages', async () => {
   const page = await open('index.html', { colorScheme: 'dark' })

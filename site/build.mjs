@@ -101,7 +101,8 @@ function blocks(source) {
 const said = pieces => pieces.map(p => p.text + said(p.inside)).join('')
 const plain = ({ text, rows }) => [text, ...rows.flat()].map(said).join(' ')
 
-// The parts are built before this runs. An old one would quietly bring back an old site.
+// The parts are built before this runs. An old one would quietly bring back an old site. Blood leaves
+// a file alone that would stay the same, so `npm run site` gives it a new date itself.
 const changed = Math.max(...['varney', 'site/parts', 'site/live', 'site/html'].flatMap(folder => readdirSync(join(root, folder)).filter(f => f.endsWith('.blood')).map(f => statSync(join(root, folder, f)).mtimeMs)))
 for (const app of ['live', 'html']) {
   const file = join(root, `dist/${app}.wasm`)
@@ -154,8 +155,8 @@ ${body}
 // Everything is made before docs/ is touched, so that a mistake in a text leaves the old site as it is.
 const files = new Map([['.nojekyll', '']]), write = (file, text) => files.set(file, text)
 
-// Home. The component and the numbers come from where they are really used.
-const counter = read('site/parts/counters.blood').match(/@derive\(bind\.Pack\) pub struct Counter [\s\S]*?\nimpl [\s\S]*?\n}\n/)[0].trimEnd()
+// Home. The components and the numbers come from where they are really used.
+const source = name => color(read('site/parts/town.blood').match(new RegExp(`@derive\\(bind\\.Pack\\)\\s+pub struct ${name} [\\s\\S]*?\\nimpl varney\\.Component for ${name} [\\s\\S]*?\\n}\\n`))[0].trimEnd(), 'blood')
 const cells = line => line.split('|').slice(2, -1).map(cell => cell.trim())
 const table = read('README.md').split('\n'), names = cells(table.find(line => line.startsWith('| | Plain JS')))
 const times = cells(table.find(line => line.startsWith('| **Average, against plain JS**'))).map(parseFloat), most = Math.max(...times)
@@ -163,7 +164,7 @@ const race = names.map((name, i) => ({ name: name.replace(/ [\d.]+$/, ''), time:
 write('index.html', page({
   file: 'index.html', title: 'Varney, a UI library for Blood',
   about: 'Write components for the Blood language the way you would in React. Only the ones whose data changed run again.',
-  body: draw('home', { repo: REPO, counter: color(counter, 'blood'), race }),
+  body: draw('home', { repo: REPO, town: source('Town'), window: source('Window'), race }),
 }))
 
 // Docs.

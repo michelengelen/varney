@@ -1,0 +1,138 @@
+namespace parts
+
+// The home page shows the source of `Town` and `Window` below the town itself.
+
+/// A town with 1,000 windows. Varney is at one of them.
+@derive(bind.Pack) pub struct Town {}
+
+impl varney.Component for Town {
+    fn name() -> str { "Town" }
+    fn draw(_t: Town, mut ui: varney.Ui) {
+        let visited = ui.use_signal(530u64)
+
+        ui.div(class: "town") { mut ui =>
+            arrow_keys(mut ui, visited)   // without a mouse
+            for house in 0u64..10 {
+                ui.div(class: "house") { mut ui =>
+                    for n in 0u64..100 {
+                        let id = house * 100 + n
+                        ui.put(Window { id, visited })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@derive(bind.Pack)
+pub struct Window { id: u64, visited: varney.Signal<u64> }
+
+impl varney.Component for Window {
+    fn name() -> str { "Window" }
+    fn draw(w: Window, mut ui: varney.Ui) {
+        let here = w.visited.is(mut ui, w.id)
+        let class = if here { "here" } else { "" }
+
+        ui.el("i", class: class) { mut ui =>
+            ui.on("pointerover") { mut ui, _ =>
+                w.visited.set(mut ui, w.id)
+            }
+        }
+    }
+}
+
+/// Left and right move him one window. Up and down still scroll the page.
+fn arrow_keys(mut ui: varney.Ui, visited: varney.Signal<u64>) {
+    ui.attr("tabindex", "0")
+    ui.attr("role", "application")
+    ui.attr("aria-label", "A town with 1,000 windows. The left and right arrow keys move Varney.")
+    ui.on("keydown") { mut ui, e =>
+        let step = match e.key { "ArrowRight" => 1u64, "ArrowLeft" => 999, _ => 0 }
+        if step > 0 { visited.update(mut ui) { mut id => id = (id + step) % 1000 } }
+    }
+}
+
+/// How many components were drawn again in the town, and how many it is for the same moves in React 19
+/// with `useState` in the town and no `memo`: the town and its 1,000 windows. The page sends the
+/// number for Varney after each move.
+@derive(bind.Pack) pub struct Tally {}
+
+@derive(Copy, bind.Pack) struct Runs { moves: u64, ran: u64 }
+
+impl varney.Component for Tally {
+    fn name() -> str { "Tally" }
+    fn draw(_t: Tally, mut ui: varney.Ui) {
+        let runs = ui.use_state(Runs { moves: 0, ran: 0 })
+        ui.on_message("ran") { mut ui, n =>
+            let ran = std.num.parse_u64(n) ?? 0
+            runs.update(mut ui) { mut r => r = Runs { moves: r.moves + 1, ran: r.ran + ran } }
+        }
+
+        // What one move takes, until there are some to count.
+        let r = runs.value
+        let shown = if r.moves == 0 { Runs { moves: 1, ran: 2 } } else { r }
+        ui.div(class: "tally") { mut ui =>
+            ui.attr("role", "status")
+            ui.el("p") { mut ui =>
+                ui.text(if r.moves == 0 { "One move runs " } else if r.moves == 1 { "1 move ran " } else { "${grouped(r.moves)} moves ran " })
+                ui.leaf("strong", grouped(shown.ran), class: "us")
+                ui.text(" components.")
+            }
+            ui.el("p") { mut ui =>
+                ui.text("React without memo: ")
+                ui.leaf("strong", grouped(shown.moves * 1001))
+            }
+        }
+    }
+}
+
+/// 57057 as 57,057.
+fn grouped(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    let rest = n % 1000
+    "${grouped(n / 1000)},${if rest < 10 { "00" } else if rest < 100 { "0" } else { "" }}$rest"
+}
+
+test "a move runs the window he leaves and the one he enters" {
+    let r = varney.Root.new(Town {})
+    let first = r.draws()
+    assert first == 1001 && marked(r) == 530
+    // All of the windows are without text, so they are found by number.
+    assert r.fire("pointerover", "", varney.Event {}, 7)
+    assert r.draws() == first + 2 && marked(r) == 7
+    // He is there already.
+    assert r.fire("pointerover", "", varney.Event {}, 7)
+    assert r.draws() == first + 2
+}
+
+test "arrow keys go around the town" {
+    let r = varney.Root.new(Town {})
+    r.fire("pointerover", "", varney.Event {}, 0)
+    r.fire("keydown", "", varney.Event { key: "ArrowLeft" })
+    assert marked(r) == 999
+    r.fire("keydown", "", varney.Event { key: "ArrowRight" })
+    r.fire("keydown", "", varney.Event { key: "ArrowRight" })
+    assert marked(r) == 1
+    r.fire("keydown", "", varney.Event { key: "ArrowDown" })
+    assert marked(r) == 1
+}
+
+/// The number of the only window with Varney in it.
+fn marked(r: varney.Root) -> u64 {
+    let parts = std.text.split(r.html(), "class=\"here\"")
+    assert parts.len() == 2
+    std.text.split(parts[0], "<i").len() - 2
+}
+
+test "the tally counts moves" {
+    let r = varney.Root.new(Tally {})
+    assert r.html().contains("One move runs") && r.html().contains(">1,001<")
+    r.message("ran", "2")
+    assert r.html().contains("1 move ran") && r.html().contains(">2<") && r.html().contains(">1,001<")
+    for _ in 0u64..56 { r.message("ran", "2") }
+    assert r.html().contains("57 moves ran") && r.html().contains(">114<") && r.html().contains(">57,057<")
+}
+
+test "thousands" {
+    assert grouped(7) == "7" && grouped(1001) == "1,001" && grouped(57057) == "57,057" && grouped(1000000) == "1,000,000" && grouped(12030) == "12,030"
+}

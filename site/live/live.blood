@@ -12,8 +12,8 @@ pub fn copy(root: u64, op: u32, mut data: [u8]) -> u64 { varney.serve(root, op, 
 @export("search")
 pub fn search(root: u64, op: u32, mut data: [u8]) -> u64 { varney.serve(root, op, mut data, parts.Search {}) { _ => } }
 
-@export("counters")
-pub fn counters(root: u64, op: u32, mut data: [u8]) -> u64 { varney.serve(root, op, mut data, parts.Counters {}) { mut c => c.add<parts.Counter>() } }
+@export("town")
+pub fn town(root: u64, op: u32, mut data: [u8]) -> u64 { varney.serve(root, op, mut data, parts.Town {}) { mut c => c.add<parts.Window>() } }
 
-@export("ran")
-pub fn ran(root: u64, op: u32, mut data: [u8]) -> u64 { varney.serve(root, op, mut data, parts.Ran {}) { _ => } }
+@export("tally")
+pub fn tally(root: u64, op: u32, mut data: [u8]) -> u64 { varney.serve(root, op, mut data, parts.Tally {}) { _ => } }
